@@ -1,36 +1,82 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Crab Alpha Desk
 
-## Getting Started
+**Advanced Solana gem radar + delegated trading agent + Alpha Buckets** for advanced traders and enterprise desks.
 
-First, run the development server:
+Built for Superteam × CoinGecko **Long Tail** as a thin public slice of the real product — not a throwaway demo.
+
+## Product
+
+| Surface | What it does |
+|---|---|
+| **Gem Radar** | Scores underdog / long-tail Solana tokens (CoinGecko + liquidity/momentum/Bucket heat) into explainable `GemCard`s |
+| **Delegated Desk Agent** | Session wallet + risk policy; Agent / Swing / Hold modes and exits via Jupiter without per-trade clicks |
+| **Agent Dashboard** | Real-time portfolio, trades, agent wallet, kill / arm / flatten — `/app/dashboard` |
+| **Alpha Buckets** | Ranked alpha spaces — upvote tokens, calls, people; send calls to the desk agent under policy |
+| **Enterprise** | Multi-seat roles, API keys, kill switch, audit + PnL CSV export |
+
+## How CoinGecko API is used
+
+- `/api/radar` and `/api/tokens` pull Solana-ecosystem markets, search, and coin detail
+- Gem scorer uses price, 24h change, volume, mcap, and Solana mint mapping from CoinGecko platforms
+- Attribution in UI: **Market data provided by CoinGecko**
+
+## How Solana is used
+
+- Phantom wallet connect + SIWS-style sign-in
+- Per-desk **session wallet** (encrypted secret on server; Turnkey/KMS-ready)
+- Jupiter swaps signed by the session wallet after **Risk Policy** approval
+- Onchain signatures stored in order/fill ledger + audit log
+
+## Quick start
 
 ```bash
+cp .env.example .env.local
+# set COINGECKO_API_KEY, CRAB_SESSION_SECRET
+# DATABASE_URL="file:./dev.db"
+
+npm install
+npx prisma migrate dev
+npm run db:seed
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Connect Phantom → sign login message  
+2. **Radar** → scan long-tail gems  
+3. **Enterprise** → set risk caps / kill switch  
+4. Fund the shown **session wallet** for live delegated trades  
+5. **Agent Desk** → enable agent → Run tick  
+6. **Buckets** → publish / upvote / Send to agent  
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Live vs dry-run
 
-## Learn More
+- Default: `CRAB_DRY_RUN=1` and `NEXT_PUBLIC_CRAB_LIVE=0` (safe demo)  
+- Live delegated execution: fund session wallet, set `CRAB_DRY_RUN=0`, `NEXT_PUBLIC_CRAB_LIVE=1`
 
-To learn more about Next.js, take a look at the following resources:
+## Worker
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Tick all enabled desks (cron):
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+curl -X POST http://localhost:3000/api/worker/tick \
+  -H "x-crab-worker-secret: $CRAB_WORKER_SECRET"
+```
 
-## Deploy on Vercel
+## Hackathon track
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Submit under **Trading & Financial Markets** (or **AI Agents**).
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Demo path: Radar (CoinGecko) → delegated micro-trade under policy → Bucket upvote → session wallet Solana tx (or dry-run with ledger).
+
+## Stack
+
+- Next.js App Router + TypeScript  
+- Prisma + SQLite (swap `DATABASE_URL` to Postgres in production)  
+- CoinGecko API · Jupiter · Solana web3.js · Phantom  
+
+## Safety
+
+- Agent can lose the entire session budget — caps + kill switch are first-class  
+- No guaranteed returns  
+- Audit log is append-only in DB; fills include Solana signatures  
