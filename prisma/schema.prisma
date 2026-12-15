@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -70,6 +70,13 @@ model AuthSession {
   tokenHash String   @unique
   expiresAt DateTime
   createdAt DateTime @default(now())
+}
+
+/// Phantom sign-in nonce. Stored so any Vercel instance can check the signature.
+model LoginNonce {
+  wallet    String   @id
+  nonce     String
+  expiresAt DateTime
 }
 
 model Desk {

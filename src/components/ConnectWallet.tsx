@@ -75,6 +75,7 @@ export function ConnectWallet({ onAuthed }: { onAuthed?: () => void }) {
   const [mounted, setMounted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [authing, setAuthing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [localPk, setLocalPk] = useState<string | null>(null);
   const authedRef = useRef(false);
 
@@ -100,6 +101,7 @@ export function ConnectWallet({ onAuthed }: { onAuthed?: () => void }) {
         return;
       }
       setAuthing(true);
+      setError(null);
       try {
         const nonceRes = await fetch("/api/auth/nonce", {
           method: "POST",
@@ -131,6 +133,9 @@ export function ConnectWallet({ onAuthed }: { onAuthed?: () => void }) {
         authedRef.current = true;
         setLocalPk(pk);
         onAuthed?.();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "login failed");
+        throw err;
       } finally {
         setAuthing(false);
       }
@@ -159,8 +164,12 @@ export function ConnectWallet({ onAuthed }: { onAuthed?: () => void }) {
   async function onConnect() {
     setBusy(true);
     try {
+      setError(null);
       const ph = (await waitForPhantom(2000)) || getPhantom();
-      if (!ph) return;
+      if (!ph) {
+        setError("Install Phantom, then connect again");
+        return;
+      }
 
       const pk = await connectPhantomProvider(ph);
       setLocalPk(pk);
@@ -169,8 +178,8 @@ export function ConnectWallet({ onAuthed }: { onAuthed?: () => void }) {
         const out = await ph.signMessage(msg, "utf8");
         return out instanceof Uint8Array ? out : out.signature;
       });
-    } catch {
-      /* silent — UI is connect-only */
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "connect failed");
     } finally {
       setBusy(false);
     }
@@ -224,6 +233,7 @@ export function ConnectWallet({ onAuthed }: { onAuthed?: () => void }) {
       >
         {busy || authing ? "…" : "Connect"}
       </button>
+      {error ? <span className="wallet__err">{error}</span> : null}
     </div>
   );
 }

@@ -119,17 +119,22 @@ export async function getUserDesk(userId: string, deskId?: string) {
   return membership;
 }
 
-const nonceStore = new Map<string, { nonce: string; exp: number }>();
+const NONCE_MS = 5 * 60 * 1000;
 
-export function issueNonce(wallet: string) {
+export async function issueNonce(wallet: string) {
   const nonce = randomToken(16);
-  nonceStore.set(wallet, { nonce, exp: Date.now() + 5 * 60 * 1000 });
+  const expiresAt = new Date(Date.now() + NONCE_MS);
+  await prisma.loginNonce.upsert({
+    where: { wallet },
+    create: { wallet, nonce, expiresAt },
+    update: { nonce, expiresAt },
+  });
   return nonce;
 }
 
-export function consumeNonce(wallet: string, nonce: string) {
-  const row = nonceStore.get(wallet);
-  if (!row || row.exp < Date.now() || row.nonce !== nonce) return false;
-  nonceStore.delete(wallet);
+export async function consumeNonce(wallet: string, nonce: string) {
+  const row = await prisma.loginNonce.findUnique({ where: { wallet } });
+  if (!row || row.expiresAt < new Date() || row.nonce !== nonce) return false;
+  await prisma.loginNonce.delete({ where: { wallet } });
   return true;
 }

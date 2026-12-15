@@ -6,7 +6,14 @@ export async function POST(req: Request) {
   if (!wallet || typeof wallet !== "string") {
     return NextResponse.json({ error: "wallet required" }, { status: 400 });
   }
-  const nonce = issueNonce(wallet);
-  const message = buildSignInMessage(wallet, nonce);
-  return NextResponse.json({ nonce, message });
+  try {
+    const nonce = await issueNonce(wallet);
+    const message = buildSignInMessage(wallet, nonce);
+    return NextResponse.json({ nonce, message });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "nonce failed" },
+      { status: 500 },
+    );
+  }
 }

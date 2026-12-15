@@ -15,7 +15,7 @@ export async function POST(req: Request) {
     if (!wallet || !signature || !nonce) {
       return NextResponse.json({ error: "missing fields" }, { status: 400 });
     }
-    if (!consumeNonce(wallet, nonce)) {
+    if (!(await consumeNonce(wallet, nonce))) {
       return NextResponse.json({ error: "invalid nonce" }, { status: 401 });
     }
     const message = buildSignInMessage(wallet, nonce);
@@ -34,6 +34,7 @@ export async function POST(req: Request) {
     res.cookies.set("crab_session", session.token, {
       httpOnly: true,
       sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
       path: "/",
       expires: session.expiresAt,
     });
