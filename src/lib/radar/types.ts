@@ -1,0 +1,25 @@
+export type GemCard = {
+  coingeckoId: string;
+  mint?: string;
+  symbol: string;
+  name: string;
+  score: number;
+  style: "scalp" | "swing" | "hold";
+  priceUsd: number | null;
+  change24h: number | null;
+  change1h: number | null;
+  volume24h: number | null;
+  volume1h: number | null;
+  marketCap: number | null;
+  liquidityUsd: number | null;
+  liquidityScore: number;
+  buySell1h: number | null;
+  ageHours: number | null;
+  thesis: string[];
+  flags: string[];
+  invalidation: string;
+  coingeckoUrl: string;
+  dexUrl?: string;
+  bucketHeat: number;
+  source: "coingecko" | "dex" | "fused";
+};
