@@ -122,11 +122,24 @@ input {
 
 .ms__nav {
   justify-self: center;
-  display: none;
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: 1.6rem;
   font-size: 0.8125rem;
   font-weight: 400;
   color: var(--ms-ink-450);
+}
+
+.ms__nav::-webkit-scrollbar {
+  display: none;
+}
+
+.ms__nav a {
+  flex: none;
+  white-space: nowrap;
 }
 
 .ms__nav a:hover {
@@ -135,7 +148,7 @@ input {
 
 @media (min-width: 900px) {
   .ms__nav {
-    display: flex;
+    overflow: visible;
   }
 }
 
@@ -1129,6 +1142,28 @@ input {
   border-top: 1px solid var(--ms-hairline);
   font-size: 0.75rem;
   color: var(--ms-ink-300);
+}
+
+.cg-attr {
+  margin: 0;
+  padding: 0.35rem 1rem 0.15rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.01em;
+  color: rgba(244, 242, 236, 0.55);
+}
+
+.cg-attr a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.cg-attr a:hover {
+  color: #f4f2ec;
+}
+
+.adash__main > .cg-attr {
+  padding: 0;
 }
 
 .desk__dash-link {
@@ -4737,6 +4772,185 @@ input {
   margin-top: 0.25rem;
   font-size: 0.68rem;
   color: #c8f54a;
+}
+
+.docs {
+  min-height: 100vh;
+  background: #07080a;
+  color: #f4f2ec;
+}
+
+.docs__bar {
+  display: flex;
+  align-items: center;
+  gap: 1rem 1.25rem;
+  padding: 0.85rem 1.25rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  background: rgba(7, 8, 10, 0.92);
+  backdrop-filter: blur(12px);
+}
+
+.docs__brand {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 1.2rem;
+  letter-spacing: -0.03em;
+}
+
+.docs__nav,
+.docs__end {
+  display: flex;
+  gap: 0.9rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.docs__nav::-webkit-scrollbar,
+.docs__end::-webkit-scrollbar {
+  display: none;
+}
+
+.docs__nav {
+  flex: 1;
+  min-width: 0;
+}
+
+.docs__nav a,
+.docs__end a {
+  flex: none;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(244, 242, 236, 0.55);
+}
+
+.docs__nav a.on,
+.docs__nav a:hover,
+.docs__end a:hover {
+  color: #fff;
+}
+
+.docs__end {
+  margin-left: auto;
+}
+
+.docs__main {
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 1.75rem 1.25rem 4rem;
+}
+
+.docs__body h1 {
+  margin: 0 0 1rem;
+  font-family: var(--display);
+  font-size: clamp(1.8rem, 4vw, 2.4rem);
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.docs__body h2 {
+  margin: 2rem 0 0.7rem;
+  font-family: var(--display);
+  font-size: 1.25rem;
+  letter-spacing: -0.02em;
+}
+
+.docs__body h3 {
+  margin: 1.4rem 0 0.45rem;
+  font-size: 1rem;
+}
+
+.docs__body p,
+.docs__body li {
+  font-size: 0.95rem;
+  line-height: 1.6;
+  color: rgba(244, 242, 236, 0.82);
+}
+
+.docs__body a {
+  color: #e8ff75;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.docs__body ul,
+.docs__body ol {
+  margin: 0.4rem 0 1rem;
+  padding-left: 1.2rem;
+}
+
+.docs__body code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.82em;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+
+.docs__body pre {
+  overflow: auto;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  background: #101114;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 0.8rem 0 1.1rem;
+}
+
+.docs__body pre code {
+  background: none;
+  padding: 0;
+  color: #f4f2ec;
+}
+
+.docs__table-wrap {
+  overflow-x: auto;
+  margin: 0.8rem 0 1.2rem;
+}
+
+.docs__body table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.docs__body th,
+.docs__body td {
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  vertical-align: top;
+}
+
+.docs__body th {
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(244, 242, 236, 0.5);
+}
+
+@media (max-width: 760px) {
+  .docs__bar {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.45rem 0.75rem;
+    padding: 0.65rem 0.85rem;
+  }
+
+  .docs__nav,
+  .docs__end {
+    grid-column: 1 / -1;
+  }
+
+  .docs__end {
+    margin-left: 0;
+  }
+
+  .docs__main {
+    padding: 1.25rem 0.9rem 3rem;
+  }
 }
 
 .adash__banner {

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConnectWallet } from "./ConnectWallet";
+import { DataAttribution } from "./DataAttribution";
 import { api } from "@/lib/api-client";
 
 type Position = {
@@ -279,6 +280,7 @@ export function AgentDashboard() {
         </div>
         <nav className="adash__nav">
           <Link href="/app">Hunt desk</Link>
+          <Link href="/docs">Docs</Link>
           <Link href="/app/dashboard" className="on">
             Dashboard
           </Link>
@@ -302,6 +304,7 @@ export function AgentDashboard() {
         </section>
       ) : (
         <main className="adash__main">
+          <DataAttribution />
           <section className="adash__status">
             <div className="adash__status-lead">
               <p className="adash__eye">Agent status</p>
@@ -438,7 +441,7 @@ export function AgentDashboard() {
                   ? `$${data.solUsd.toFixed(2)}`
                   : "—"}
               </strong>
-              <em>CoinGecko</em>
+              <em>CoinGecko spot</em>
             </div>
             <div>
               <span>Policy</span>

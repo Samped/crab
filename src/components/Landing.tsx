@@ -165,6 +165,7 @@ export function Landing() {
             <a href="#protocol">Protocol</a>
             <a href="#flow">Flow</a>
             <a href="#layers">Layers</a>
+            <Link href="/docs">Docs</Link>
             <Link href="/app/dashboard">Dashboard</Link>
           </nav>
 

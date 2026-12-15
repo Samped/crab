@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api-client";
+import { DataAttribution } from "../DataAttribution";
 import type { GemCard } from "@/lib/radar/types";
 
 export function RadarPanel({
@@ -60,7 +61,7 @@ export function RadarPanel({
       </header>
 
       {error ? <p className="hint">{error}</p> : null}
-      <p className="attr">Market data provided by CoinGecko</p>
+      <DataAttribution />
 
       <div className="table-wrap">
         <table className="data-table">

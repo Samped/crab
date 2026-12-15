@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConnectWallet } from "./ConnectWallet";
+import { DataAttribution } from "./DataAttribution";
 import {
   TokenChart,
   type ChartPoint,
@@ -79,7 +80,11 @@ type AgentPayload = {
   positions?: AgentPosition[];
   sessionWallet?: { publicKey: string; balanceSol?: number | null };
   solUsd?: number | null;
-  portfolio?: { equityUsd?: number | null };
+  portfolio?: {
+    equityUsd?: number | null;
+    openSol?: number;
+    unrealizedPnlSol?: number;
+  };
   lastTick?: {
     at?: string;
     stageId?: string;
@@ -918,6 +923,9 @@ export function ResearchDesk() {
                 Crab
               </Link>
               <span className="desk__label">Hunt desk</span>
+              <Link href="/docs" className="desk__dash-link">
+                Docs
+              </Link>
               <Link href="/app/dashboard" className="desk__dash-link">
                 Dashboard
               </Link>
@@ -986,13 +994,20 @@ export function ResearchDesk() {
               deskReady={Boolean(desk)}
             />
             <div className="desk__meta">
-              <span className="ladder-chip" title={ladder.styleNote}>
-                {ladder.id} {ladder.label}
+              <span
+                className="ladder-chip"
+                title="Agent equity is the session wallet marked in USD. Wallet is the on-chain SOL balance."
+              >
+                Agent{" "}
+                {agentData?.portfolio?.equityUsd != null &&
+                agentData.portfolio.equityUsd > 0
+                  ? `$${agentData.portfolio.equityUsd.toFixed(2)}`
+                  : "—"}
                 <em>
-                  equity ${bankrollUsd.toFixed(0)}→${ladder.nextMilestoneUsd}
-                  {solUsd != null && solUsd > 0
-                    ? ` · SOL $${solUsd.toFixed(2)}`
-                    : ""}
+                  Wallet{" "}
+                  {agentData?.sessionWallet?.balanceSol != null
+                    ? `${agentData.sessionWallet.balanceSol.toFixed(4)} SOL`
+                    : "—"}
                 </em>
               </span>
               {brief ? (
@@ -1006,6 +1021,7 @@ export function ResearchDesk() {
             <ConnectWallet onAuthed={() => void refreshDesk()} />
           </header>
 
+          <DataAttribution />
           {alertFlash ? <p className="desk__alert">{alertFlash}</p> : null}
 
           <div className="viz-layout">
