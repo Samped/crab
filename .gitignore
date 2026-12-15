@@ -20,6 +20,13 @@
 # production
 /build
 
+# local database
+/prisma/*.db
+/prisma/*.db-journal
+
+# solana / anchor build output
+/target
+
 # misc
 .DS_Store
 *.pem

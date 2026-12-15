@@ -1,0 +1,345 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum DeskRole {
+  ADMIN
+  TRADER
+  VIEWER
+}
+
+enum TradeMode {
+  SCALP
+  SWING
+  HOLD
+}
+
+enum OrderSide {
+  BUY
+  SELL
+}
+
+enum OrderStatus {
+  PROPOSED
+  RISK_REJECTED
+  SUBMITTED
+  FILLED
+  FAILED
+  CANCELLED
+}
+
+enum PositionStatus {
+  OPEN
+  CLOSED
+}
+
+enum PostKind {
+  TOKEN
+  CALL
+  PERSON
+}
+
+enum VoterKind {
+  HUMAN
+  AGENT
+}
+
+model User {
+  id        String   @id @default(cuid())
+  wallet    String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships DeskMember[]
+  posts       Post[]
+  votes       Vote[]
+  reputation  Reputation?
+  apiKeys     ApiKey[]
+  sessions    AuthSession[]
+}
+
+model AuthSession {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Desk {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members       DeskMember[]
+  riskPolicy    RiskPolicy?
+  sessionWallet SessionWallet?
+  positions     Position[]
+  orders        Order[]
+  fills         Fill[]
+  auditLogs     AuditLog[]
+  buckets       Bucket[]
+  agentState    AgentState?
+  apiKeys       ApiKey[]
+}
+
+model DeskMember {
+  id     String   @id @default(cuid())
+  deskId String
+  userId String
+  role   DeskRole @default(TRADER)
+  desk   Desk     @relation(fields: [deskId], references: [id], onDelete: Cascade)
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([deskId, userId])
+}
+
+model RiskPolicy {
+  id                 String  @id @default(cuid())
+  deskId             String  @unique
+  desk               Desk    @relation(fields: [deskId], references: [id], onDelete: Cascade)
+  maxPositionSol     Float   @default(0.2)
+  maxDailyLossSol    Float   @default(0.5)
+  maxDrawdownPct     Float   @default(25)
+  maxOpenPositions   Int     @default(5)
+  allowScalp         Boolean @default(true)
+  allowSwing         Boolean @default(true)
+  allowHold          Boolean @default(true)
+  killSwitch         Boolean @default(false)
+  mintDenylistJson   String  @default("[]")
+  venueAllowlistJson String  @default("[\"jupiter\"]")
+  updatedAt          DateTime @updatedAt
+}
+
+model SessionWallet {
+  id               String   @id @default(cuid())
+  deskId           String   @unique
+  desk             Desk     @relation(fields: [deskId], references: [id], onDelete: Cascade)
+  publicKey        String   @unique
+  encryptedSecret  String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model AgentState {
+  id              String    @id @default(cuid())
+  deskId          String    @unique
+  desk            Desk      @relation(fields: [deskId], references: [id], onDelete: Cascade)
+  enabled         Boolean   @default(false)
+  mode            TradeMode @default(SCALP)
+  lastRunAt       DateTime?
+  dailyPnlSol     Float     @default(0)
+  dailyPnlResetAt DateTime  @default(now())
+  peakEquitySol   Float     @default(0)
+  /// Bankroll ladder equity used for hunt + sizing
+  equityUsd       Float     @default(10)
+  /// Client/worker tick interval ms (min 8000 enforced in UI)
+  tickMs          Int       @default(12000)
+  /// Null = use bankroll stage maxOpenPositions
+  maxConcurrent   Int?
+  /// Consecutive closed losers — cooloff after 3
+  consecLosses    Int       @default(0)
+  cooloffUntil    DateTime?
+  /// On-chain Crab vault PDA (when deployed)
+  vaultPubkey     String?
+  lastTickJson    String?
+  /// User screener / gem-filter prefs (JSON ScreenerPrefs)
+  screenerJson    String?
+  /// Scalp agent brain (JSON AgentScalpConfig)
+  scalpConfigJson String?
+  updatedAt       DateTime  @updatedAt
+}
+
+model Position {
+  id            String         @id @default(cuid())
+  deskId        String
+  desk          Desk           @relation(fields: [deskId], references: [id], onDelete: Cascade)
+  mint          String
+  symbol        String
+  side          OrderSide      @default(BUY)
+  status        PositionStatus @default(OPEN)
+  mode          TradeMode      @default(SCALP)
+  qty           Float
+  entryPriceUsd Float
+  entrySol      Float
+  markPriceUsd  Float?
+  /// High-water mark for trailing / narrative fade sells
+  peakPriceUsd  Float?
+  unrealizedPnl Float          @default(0)
+  realizedPnl   Float          @default(0)
+  stopLossPct   Float?
+  takeProfitPct Float?
+  /// Ladder first scale-out already taken
+  partialTaken  Boolean        @default(false)
+  openedAt      DateTime       @default(now())
+  closedAt      DateTime?
+  thesis        String?
+  coingeckoId   String?
+
+  orders Order[]
+}
+
+model Order {
+  id          String      @id @default(cuid())
+  deskId      String
+  desk        Desk        @relation(fields: [deskId], references: [id], onDelete: Cascade)
+  positionId  String?
+  position    Position?   @relation(fields: [positionId], references: [id])
+  side        OrderSide
+  status      OrderStatus @default(PROPOSED)
+  mint        String
+  symbol      String
+  amountSol   Float
+  mode        TradeMode
+  reason      String
+  riskNotes   String?
+  signature   String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  fills       Fill[]
+}
+
+model Fill {
+  id        String   @id @default(cuid())
+  deskId    String
+  desk      Desk     @relation(fields: [deskId], references: [id], onDelete: Cascade)
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  signature String
+  amountIn  String
+  amountOut String
+  priceUsd  Float?
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  deskId    String
+  desk      Desk     @relation(fields: [deskId], references: [id], onDelete: Cascade)
+  action    String
+  detail    String
+  createdAt DateTime @default(now())
+}
+
+model Bucket {
+  id          String   @id @default(cuid())
+  deskId      String?
+  desk        Desk?    @relation(fields: [deskId], references: [id])
+  name        String
+  slug        String   @unique
+  description String?
+  isPublic    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  posts       Post[]
+}
+
+model Post {
+  id        String   @id @default(cuid())
+  bucketId  String
+  bucket    Bucket   @relation(fields: [bucketId], references: [id], onDelete: Cascade)
+  authorId  String?
+  author    User?    @relation(fields: [authorId], references: [id])
+  kind      PostKind
+  title     String
+  body      String
+  mint      String?
+  symbol    String?
+  targetUsd Float?
+  stopUsd   Float?
+  personWallet String?
+  agentTagged Boolean @default(false)
+  score     Int      @default(0)
+  createdAt DateTime @default(now())
+  votes     Vote[]
+}
+
+model Vote {
+  id        String    @id @default(cuid())
+  postId    String
+  post      Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?     @relation(fields: [userId], references: [id])
+  voterKind VoterKind @default(HUMAN)
+  weight    Float     @default(1)
+  createdAt DateTime  @default(now())
+
+  @@unique([postId, userId])
+}
+
+model Reputation {
+  id        String @id @default(cuid())
+  userId    String @unique
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  score     Float  @default(1)
+  callsWon  Int    @default(0)
+  callsLost Int    @default(0)
+}
+
+model ApiKey {
+  id         String    @id @default(cuid())
+  deskId     String
+  desk       Desk      @relation(fields: [deskId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  keyHash    String    @unique
+  prefix     String
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+  revokedAt  DateTime?
+}
+
+model GemSnapshot {
+  id            String   @id @default(cuid())
+  coingeckoId   String
+  mint          String?
+  symbol        String
+  name          String
+  score         Float
+  style         String
+  priceUsd      Float?
+  change24h     Float?
+  volume24h     Float?
+  marketCap     Float?
+  liquidityScore Float?
+  thesisJson    String
+  flagsJson     String
+  rawJson       String?
+  createdAt     DateTime @default(now())
+
+  @@index([score])
+  @@index([coingeckoId])
+  @@index([mint, createdAt])
+}
+
+/// Forward-return labels for research calibration (real prices only).
+model ResearchOutcome {
+  id            String    @id @default(cuid())
+  mint          String
+  symbol        String
+  action        String
+  profitScore   Float
+  huntScore     Float?
+  confidence    Float
+  priceAtEntry  Float
+  safetyScore   Float?
+  execQuality   Float?
+  price1h       Float?
+  price4h       Float?
+  ret1h         Float?
+  ret4h         Float?
+  labeledAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([mint, createdAt])
+  @@index([labeledAt])
+  @@index([action, createdAt])
+}
