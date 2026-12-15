@@ -1,0 +1,20 @@
+[package]
+name = "crab-vault"
+version = "0.1.0"
+description = "Crab desk session vault — owner funds, agent trades under caps"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+name = "crab_vault"
+
+[features]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+cpi = ["no-entrypoint"]
+default = []
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = "0.30.1"
