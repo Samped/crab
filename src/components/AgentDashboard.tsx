@@ -304,7 +304,6 @@ export function AgentDashboard() {
         </section>
       ) : (
         <main className="adash__main">
-          <DataAttribution />
           <section className="adash__status">
             <div className="adash__status-lead">
               <p className="adash__eye">Agent status</p>
@@ -696,6 +695,9 @@ export function AgentDashboard() {
           ) : null}
         </main>
       )}
+      <footer className="adash__foot">
+        <DataAttribution />
+      </footer>
     </div>
   );
 }

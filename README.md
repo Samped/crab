@@ -93,7 +93,7 @@ CoinGecko is the source of the figures the desk acts on. A configured `COINGECKO
 | Chart | On-chain pool OHLCV. `/api/chart` returns an error instead of drawing stand-in candles when the key is missing |
 | Marks, sell sizing, exit trails | CoinGecko token price |
 
-Screens that show those figures include **Data provided by CoinGecko** and **On-chain data provided by GeckoTerminal**, each linked, next to the data. Radar and token JSON carry the same credit. The wording follows CoinGecko's attribution guide. Crab does not claim a partnership, endorsement, or data-resale right.
+Screens that show those figures include **Data provided by CoinGecko** and **On-chain data provided by GeckoTerminal**, each linked, in the page footer. Radar and token JSON carry the same credit. The wording follows CoinGecko's attribution guide. Crab does not claim a partnership, endorsement, or data-resale right.
 
 ## Execution modes
 

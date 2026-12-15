@@ -1021,7 +1021,6 @@ export function ResearchDesk() {
             <ConnectWallet onAuthed={() => void refreshDesk()} />
           </header>
 
-          <DataAttribution />
           {alertFlash ? <p className="desk__alert">{alertFlash}</p> : null}
 
           <div className="viz-layout">
@@ -2166,6 +2165,9 @@ export function ResearchDesk() {
               ) : null}
             </aside>
           </div>
+          <footer className="desk__foot">
+            <DataAttribution />
+          </footer>
         </div>
   );
 }

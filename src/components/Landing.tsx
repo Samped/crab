@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { DataAttribution } from "./DataAttribution";
 import { useEffect, useState, type CSSProperties } from "react";
 
 /** Top Solana names for the hero rings (local logos so every mark loads). */
@@ -399,6 +400,7 @@ export function Landing() {
             <span>Optional vault</span>
           </div>
         </nav>
+        <DataAttribution />
         <p className="ms__foot-copy">
           © {new Date().getFullYear()} Crab. Research can be wrong. Agents can
           lose the session budget.

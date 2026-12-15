@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { DataAttribution } from "@/components/DataAttribution";
 import { DOC_PAGES } from "@/lib/docs-content";
 
 export function DocsShell({
@@ -35,6 +36,9 @@ export function DocsShell({
         </div>
       </header>
       <main className="docs__main">{children}</main>
+      <footer className="docs__foot">
+        <DataAttribution />
+      </footer>
     </div>
   );
 }
