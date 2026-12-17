@@ -71,7 +71,13 @@ export function decideScalpExit(args: {
     cfg.maxHoldMinutes > 0
       ? (Date.now() - openedAt.getTime()) / 60_000
       : 0;
-  const hitTimeStop = cfg.maxHoldMinutes > 0 && holdMin >= cfg.maxHoldMinutes;
+  // A wave that is still near its high is not a dead scalp. Hold it.
+  const waveStillRiding =
+    cfg.profile === "aggressive_meme" &&
+    changePct >= cfg.respectMinWinnerPct &&
+    givebackFromPeakPct < cfg.trailGivebackPct;
+  const hitTimeStop =
+    cfg.maxHoldMinutes > 0 && holdMin >= cfg.maxHoldMinutes && !waveStillRiding;
 
   if (
     !hitPartial &&
@@ -101,6 +107,23 @@ export function decideScalpExit(args: {
   }
 
   if (thesisKill) {
+    if (
+      cfg.profile === "aggressive_meme" &&
+      changePct >= 12 &&
+      givebackFromPeakPct < cfg.trailGivebackPct + 2
+    ) {
+      return {
+        hitPartial: true,
+        hitTp: false,
+        hitSl: false,
+        hitTrail: false,
+        hitNarrativeFade: false,
+        hitTimeStop: false,
+        thesisKill: true,
+        sellFraction: Math.min(0.45, cfg.partialFraction),
+        reason: `Wave still bid · bank +${changePct.toFixed(1)}% and hold the rest`,
+      };
+    }
     const keepWinner =
       changePct >= cfg.respectMinWinnerPct && !cfg.aggressiveFadeKill;
     if (keepWinner) {
@@ -181,7 +204,10 @@ export function decideScalpExit(args: {
       hitTimeStop: false,
       thesisKill: false,
       sellFraction: Math.min(0.9, Math.max(0.15, cfg.partialFraction)),
-      reason: `Partial TP ${Math.round(cfg.partialFraction * 100)}% @ +${changePct.toFixed(1)}%`,
+      reason:
+        cfg.profile === "aggressive_meme"
+          ? `Wave bank ${Math.round(cfg.partialFraction * 100)}% @ +${changePct.toFixed(1)}% · hold the next wave`
+          : `Partial TP ${Math.round(cfg.partialFraction * 100)}% @ +${changePct.toFixed(1)}%`,
     };
   }
 
