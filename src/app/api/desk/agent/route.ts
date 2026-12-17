@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     const user = await requireUser(req);
     const membership = await getUserDesk(user.id);
     const sessionWallet = await ensureSessionWallet(membership.deskId);
-    const [agent, positions, orders, policy, balanceSol, solUsd] =
+    const [agent, positions, orders, fills, audits, policy, balanceSol, ownerBalanceSol, solUsd] =
       await Promise.all([
         prisma.agentState.findUnique({ where: { deskId: membership.deskId } }),
         prisma.position.findMany({
@@ -41,8 +41,31 @@ export async function GET(req: NextRequest) {
           orderBy: { createdAt: "desc" },
           take: 50,
         }),
+        prisma.fill.findMany({
+          where: { deskId: membership.deskId },
+          orderBy: { createdAt: "desc" },
+          take: 40,
+          include: {
+            order: {
+              select: {
+                side: true,
+                symbol: true,
+                amountSol: true,
+                status: true,
+                mode: true,
+                mint: true,
+              },
+            },
+          },
+        }),
+        prisma.auditLog.findMany({
+          where: { deskId: membership.deskId },
+          orderBy: { createdAt: "desc" },
+          take: 40,
+        }),
         prisma.riskPolicy.findUnique({ where: { deskId: membership.deskId } }),
         walletSolBalance(sessionWallet.publicKey),
+        walletSolBalance(user.wallet),
         fetchSolUsd(),
       ]);
 
@@ -84,11 +107,15 @@ export async function GET(req: NextRequest) {
       agent,
       positions,
       orders,
+      fills,
+      audits,
       policy,
       sessionWallet: {
         publicKey: sessionWallet.publicKey,
         balanceSol,
       },
+      ownerWallet: user.wallet,
+      ownerBalanceSol,
       solUsd,
       portfolio: {
         openCount: open.length,

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConnectWallet } from "./ConnectWallet";
 import { DataAttribution } from "./DataAttribution";
 import { api } from "@/lib/api-client";
+import { transferFromPhantom } from "@/lib/solana/phantom-transfer";
 
 type Position = {
   id: string;
@@ -35,6 +36,28 @@ type Order = {
   mode: string;
   reason: string;
   signature?: string | null;
+  createdAt: string;
+};
+
+type FillReceipt = {
+  id: string;
+  signature: string;
+  amountIn: string;
+  amountOut: string;
+  createdAt: string;
+  order: {
+    side: string;
+    symbol: string;
+    amountSol: number;
+    status: string;
+    mode: string;
+  };
+};
+
+type AuditReceipt = {
+  id: string;
+  action: string;
+  detail: string;
   createdAt: string;
 };
 
@@ -72,8 +95,12 @@ type AgentPayload = {
   } | null;
   positions?: Position[];
   orders?: Order[];
+  fills?: FillReceipt[];
+  audits?: AuditReceipt[];
   policy?: Policy | null;
   sessionWallet?: { publicKey: string; balanceSol?: number | null };
+  ownerWallet?: string;
+  ownerBalanceSol?: number | null;
   solUsd?: number | null;
   portfolio?: {
     openCount: number;
@@ -130,11 +157,17 @@ export function AgentDashboard() {
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [clock, setClock] = useState(() => Date.now());
+  const [agentAmount, setAgentAmount] = useState("");
+  const [agentTo, setAgentTo] = useState("");
+  const [phantomAmount, setPhantomAmount] = useState("");
+  const [phantomTo, setPhantomTo] = useState("");
 
   const agent = data?.agent;
   const killed = Boolean(data?.policy?.killSwitch);
   const walletPk = data?.sessionWallet?.publicKey || "";
   const balanceSol = data?.sessionWallet?.balanceSol ?? null;
+  const ownerWallet = data?.ownerWallet || "";
+  const ownerBalanceSol = data?.ownerBalanceSol ?? null;
   const portfolio = data?.portfolio;
   const lastTick = data?.lastTick ?? null;
 
@@ -147,6 +180,65 @@ export function AgentDashboard() {
     [data?.positions],
   );
   const orders = data?.orders || [];
+
+  const receipts = useMemo(() => {
+    type Row = {
+      id: string;
+      at: string;
+      title: string;
+      detail: string;
+      signature: string | null;
+    };
+    const rows: Row[] = [];
+    const seen = new Set<string>();
+
+    for (const fill of data?.fills || []) {
+      seen.add(fill.signature);
+      rows.push({
+        id: `fill-${fill.id}`,
+        at: fill.createdAt,
+        title: `${fill.order.side} ${fill.order.symbol}`,
+        detail: `${fill.order.amountSol.toFixed(4)} SOL · ${fill.order.status} · in ${fill.amountIn} · out ${fill.amountOut}`,
+        signature: fill.signature,
+      });
+    }
+
+    for (const audit of data?.audits || []) {
+      let parsed: { signature?: string; to?: string; lamports?: number } = {};
+      try {
+        parsed = JSON.parse(audit.detail) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+      if (!parsed.signature || seen.has(parsed.signature)) continue;
+      if (audit.action !== "session_wallet.withdraw") continue;
+      seen.add(parsed.signature);
+      const solAmt =
+        parsed.lamports != null ? (parsed.lamports / 1_000_000_000).toFixed(4) : "—";
+      rows.push({
+        id: `audit-${audit.id}`,
+        at: audit.createdAt,
+        title: "Withdraw",
+        detail: `${solAmt} SOL → ${parsed.to ? shortPk(parsed.to) : "wallet"}`,
+        signature: parsed.signature,
+      });
+    }
+
+    for (const order of orders) {
+      if (order.signature && seen.has(order.signature)) continue;
+      rows.push({
+        id: `order-${order.id}`,
+        at: order.createdAt,
+        title: `${order.side} ${order.symbol}`,
+        detail: `${order.amountSol.toFixed(4)} SOL · ${order.status} · ${order.reason}`,
+        signature: order.signature || null,
+      });
+    }
+
+    return rows
+      .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+      .slice(0, 40);
+  }, [data?.fills, data?.audits, orders]);
 
   const flash = useCallback((msg: string) => {
     setToast(msg);
@@ -179,6 +271,10 @@ export function AgentDashboard() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (ownerWallet) setAgentTo((current) => current || ownerWallet);
+  }, [ownerWallet]);
 
   // Live polling — faster while armed / open positions
   useEffect(() => {
@@ -248,6 +344,38 @@ export function AgentDashboard() {
           json: { action: "flatten" },
         }).then(() => undefined),
       "Flatten submitted",
+    );
+  }
+
+  function maxWithdraw(balance: number | null) {
+    if (balance == null) return "";
+    const max = balance - 0.00001;
+    return max > 0 ? max.toFixed(6) : "";
+  }
+
+  async function withdrawAgent() {
+    await run(
+      () =>
+        api("/api/desk/withdraw", {
+          method: "POST",
+          json: { amountSol: Number(agentAmount), to: agentTo },
+        }).then(() => {
+          setAgentAmount("");
+        }),
+      "Agent withdrawal sent",
+    );
+  }
+
+  async function withdrawPhantom() {
+    await run(
+      () =>
+        transferFromPhantom({
+          to: phantomTo,
+          amountSol: Number(phantomAmount),
+        }).then(() => {
+          setPhantomAmount("");
+        }),
+      "Connected wallet withdrawal sent",
     );
   }
 
@@ -485,9 +613,108 @@ export function AgentDashboard() {
                     Balance {balanceSol != null ? sol(balanceSol, 4) : "loading…"}{" "}
                     · Connect Phantom → send SOL → Arm
                   </p>
+                  <form
+                    className="adash__withdraw"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void withdrawAgent();
+                    }}
+                  >
+                    <label>
+                      Withdraw SOL
+                      <input
+                        inputMode="decimal"
+                        value={agentAmount}
+                        onChange={(e) => setAgentAmount(e.target.value)}
+                        placeholder="0.00"
+                      />
+                    </label>
+                    <label>
+                      Destination
+                      <input
+                        value={agentTo}
+                        onChange={(e) => setAgentTo(e.target.value)}
+                        placeholder="Connected wallet"
+                        spellCheck={false}
+                      />
+                    </label>
+                    <div className="adash__row">
+                      <button
+                        type="button"
+                        disabled={busy || balanceSol == null}
+                        onClick={() => setAgentAmount(maxWithdraw(balanceSol))}
+                      >
+                        Max
+                      </button>
+                      <button type="submit" disabled={busy || !agentAmount || !agentTo}>
+                        Withdraw
+                      </button>
+                    </div>
+                  </form>
                 </>
               ) : (
                 <p className="adash__hint">No session wallet yet.</p>
+              )}
+            </section>
+
+            <section className="adash__panel">
+              <header>
+                <h2>Connected wallet</h2>
+                <p>Phantom signs this send. Crab never holds this key.</p>
+              </header>
+              {ownerWallet ? (
+                <>
+                  <code className="adash__pk">{ownerWallet}</code>
+                  <p className="adash__hint">
+                    Balance{" "}
+                    {ownerBalanceSol != null ? sol(ownerBalanceSol, 4) : "loading…"}
+                  </p>
+                  <form
+                    className="adash__withdraw"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void withdrawPhantom();
+                    }}
+                  >
+                    <label>
+                      Withdraw SOL
+                      <input
+                        inputMode="decimal"
+                        value={phantomAmount}
+                        onChange={(e) => setPhantomAmount(e.target.value)}
+                        placeholder="0.00"
+                      />
+                    </label>
+                    <label>
+                      Destination
+                      <input
+                        value={phantomTo}
+                        onChange={(e) => setPhantomTo(e.target.value)}
+                        placeholder="Destination address"
+                        spellCheck={false}
+                      />
+                    </label>
+                    <div className="adash__row">
+                      <button
+                        type="button"
+                        disabled={busy || ownerBalanceSol == null}
+                        onClick={() =>
+                          setPhantomAmount(maxWithdraw(ownerBalanceSol))
+                        }
+                      >
+                        Max
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={busy || !phantomAmount || !phantomTo}
+                      >
+                        Withdraw
+                      </button>
+                    </div>
+                  </form>
+                </>
+              ) : (
+                <p className="adash__hint">Connect Phantom to withdraw.</p>
               )}
             </section>
 
@@ -686,6 +913,55 @@ export function AgentDashboard() {
               )}
             </section>
           </div>
+
+          <section className="adash__panel adash__receipts">
+            <header>
+              <h2>Receipts</h2>
+              <p>Every agent action, with the Solana transaction when one was sent</p>
+            </header>
+            {receipts.length ? (
+              <div>
+                {receipts.map((row) => (
+                  <article className="adash__receipt" key={row.id}>
+                    <header>
+                      <strong>{row.title}</strong>
+                      <span>{row.detail}</span>
+                      <em>{timeAgo(row.at)}</em>
+                    </header>
+                    {row.signature ? (
+                      <div className="adash__hash">
+                        <code>{row.signature}</code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(row.signature || "");
+                            flash("Transaction copied");
+                          }}
+                        >
+                          Copy
+                        </button>
+                        <a
+                          href={`https://solscan.io/tx/${row.signature}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Verify
+                        </a>
+                      </div>
+                    ) : (
+                      <p className="adash__hint">
+                        No chain transaction. This action stayed on the desk.
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p className="adash__hint">
+                Receipts show up here after the agent proposes, fills, or withdraws.
+              </p>
+            )}
+          </section>
 
           {killed ? (
             <p className="adash__banner">
