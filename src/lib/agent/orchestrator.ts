@@ -15,7 +15,12 @@ import { getBankrollStage, urgencyAllowed } from "../research/bankroll";
 import { analyzeOnchainSafety } from "../research/onchain";
 import { analyzeMicrostructure } from "../research/microstructure";
 import { getCalibration } from "../research/outcomes";
-import { parseScalpConfigJson, type AgentScalpConfig } from "./scalp-config";
+import {
+  parseScalpConfigJson,
+  presetById,
+  type AgentScalpConfig,
+} from "./scalp-config";
+import { isLowCapRunner, lowCapRunnerScore } from "./low-cap";
 import { decideScalpExit } from "./exit-intelligence";
 import { browseSolanaTokens } from "../solana/browse";
 import { browseTokenToOpportunity } from "../solana/browse-to-op";
@@ -456,7 +461,26 @@ export async function runExecutionTick(
   }
   // Entries require armed + no kill. Exits always run so stops/TPs are not trapped.
   const entriesAllowed = agent.enabled && !policy.killSwitch;
-  const scalp = parseScalpConfigJson(agent.scalpConfigJson);
+  let scalp = parseScalpConfigJson(agent.scalpConfigJson);
+  if (scalp.profile === "aggressive_meme") {
+    const fast = presetById("aggressive_meme");
+    scalp = {
+      ...scalp,
+      huntScope: "wide",
+      fullAutonomy: true,
+      urgencyGate: "NOW_SOON",
+      stopLossPct: fast.stopLossPct,
+      takeProfitPct: fast.takeProfitPct,
+      partialTpPct: fast.partialTpPct,
+      partialFraction: fast.partialFraction,
+      trailActivatePct: fast.trailActivatePct,
+      trailGivebackPct: fast.trailGivebackPct,
+      maxHoldMinutes: fast.maxHoldMinutes,
+      narrativePeakPct: fast.narrativePeakPct,
+      minProfitLockPct: fast.minProfitLockPct,
+      aggressiveFadeKill: true,
+    };
+  }
 
   // Reset daily PnL window once per UTC day
   const resetAt = agent.dailyPnlResetAt.getTime();
@@ -557,7 +581,10 @@ export async function runExecutionTick(
         ? ((priceUsd - pos.entryPriceUsd) / pos.entryPriceUsd) * 100
         : 0;
 
-    const sl = pos.stopLossPct ?? scalp.stopLossPct;
+    const sl =
+      scalp.profile === "aggressive_meme"
+        ? Math.min(pos.stopLossPct ?? scalp.stopLossPct, scalp.stopLossPct)
+        : (pos.stopLossPct ?? scalp.stopLossPct);
     const tp = pos.takeProfitPct ?? scalp.takeProfitPct;
 
     let thesisKill = false;
@@ -717,16 +744,14 @@ export async function runExecutionTick(
         // Wide / anywhere: also pull hot Solana tape for full-autonomy hunting
         if (scalp.huntScope === "wide" || scalp.huntScope === "anywhere") {
           try {
+            const aggressive = scalp.profile === "aggressive_meme";
             const { tokens } = await browseSolanaTokens({
-              sort: "volume",
-              limit: scalp.huntScope === "anywhere" ? 50 : 25,
+              sort: aggressive ? "change" : "volume",
+              limit: aggressive || scalp.huntScope === "anywhere" ? 50 : 25,
               minPressure: scalp.minEntryPressure,
               minLiquidityUsd: minLiq * 0.6,
               maxAgeHours:
-                scalp.profile === "aggressive_meme" ||
-                scalp.profile === "full_auto"
-                  ? 48
-                  : null,
+                aggressive ? 24 : scalp.profile === "full_auto" ? 48 : null,
             });
             for (const t of tokens) {
               if (held.has(t.mint)) continue;
@@ -776,11 +801,15 @@ export async function runExecutionTick(
             ) {
               return false;
             }
+            if (scalp.profile === "aggressive_meme" && !isLowCapRunner(o)) {
+              return false;
+            }
             return true;
           })
-          .sort(
-            (a, b) =>
-              (b.huntScore ?? b.profitScore) - (a.huntScore ?? a.profitScore),
+          .sort((a, b) =>
+            scalp.profile === "aggressive_meme"
+              ? lowCapRunnerScore(b) - lowCapRunnerScore(a)
+              : (b.huntScore ?? b.profitScore) - (a.huntScore ?? a.profitScore),
           )
           .slice(0, entrySlots);
 
@@ -869,7 +898,11 @@ export async function runExecutionTick(
             symbol: o.symbol,
             amountSol,
             mode: agent.mode,
-            reason: `Agent ${scalp.profile}/${stage.id}: ${o.huntReason || o.headline || o.symbol} · ${sized.reason}`,
+            reason: `Agent ${scalp.profile}/${stage.id}: ${o.huntReason || o.headline || o.symbol}${
+              scalp.profile === "aggressive_meme" && o.marketCap
+                ? ` · low-cap $${Math.round(o.marketCap).toLocaleString()}`
+                : ""
+            } · ${sized.reason}`,
             priceUsd: o.priceUsd ?? undefined,
             solUsd,
             priority: "scalp",
