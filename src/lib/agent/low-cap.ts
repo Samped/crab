@@ -14,8 +14,8 @@ type Scored = ResearchOpportunity & { huntScore?: number };
 
 /**
  * Aggressive entries: a small cap that is being bought right now.
- * The 1h candle cannot already be vertical, and the last 5 minutes
- * still has to be green. Safety and execution are checked later.
+ * A big hour is allowed when the last 5 minutes are still being bought.
+ * A 5-minute wick is not. Safety and execution are checked later.
  */
 export function isLowCapRunner(o: Scored): boolean {
   const mc = o.marketCap ?? 0;
@@ -29,12 +29,25 @@ export function isLowCapRunner(o: Scored): boolean {
   if (txns < HEAT_MIN_TXNS_1H) return false;
 
   const ch1 = o.change1h ?? 0;
-  if (ch1 < 4 || ch1 > 55) return false;
-
   const ch5 = o.change5m;
-  const pushingNow =
-    ch5 != null ? ch5 >= 1 && ch5 <= 20 : ch1 >= 8 && ch1 <= 35 && pressure >= 0.7;
-  if (!pushingNow) return false;
+  // A last-5-minute wick is not an entry.
+  if (ch5 != null && ch5 > 22) return false;
+
+  // Still being bought after a large hour, or an earlier push that is not finished.
+  const stillBid =
+    ch1 > 55 &&
+    ch1 <= 140 &&
+    ch5 != null &&
+    ch5 >= 1.5 &&
+    ch5 <= 16 &&
+    txns >= 80;
+  const early =
+    ch1 >= 4 &&
+    ch1 <= 55 &&
+    (ch5 != null
+      ? ch5 >= 1 && ch5 <= 20
+      : ch1 >= 8 && ch1 <= 35 && pressure >= 0.7);
+  if (!stillBid && !early) return false;
 
   const turn = mc > 0 && o.volume1h ? o.volume1h / mc : 0;
   const volToLiq = liq > 0 && o.volume1h ? o.volume1h / liq : 0;
@@ -68,10 +81,43 @@ export function lowCapRunnerScore(o: Scored): number {
   else if (ch5 > 12 && ch5 <= 20) score += 8;
 
   if (ch1 >= 8 && ch1 <= 25) score += 16;
-  else if (ch1 > 25 && ch1 <= 40) score += 6;
-  else if (ch1 > 40) score -= 14;
+  else if (ch1 > 25 && ch1 <= 55) score += 6;
+  else if (ch1 > 55 && ch1 <= 140 && ch5 >= 1.5 && ch5 <= 16) score += 12;
+  else if (ch1 > 55) score -= 14;
 
   if (turn >= 0.2 && turn <= 3) score += 10;
   if ((o.txnIntensity1h ?? 0) >= 80) score += 6;
   return score;
+}
+
+/** Why the closest name was not a buy. Shown when a tick enters nothing. */
+export function heatMissReason(o: Scored): string {
+  const sym = o.symbol || "token";
+  const ch1 = o.change1h;
+  const ch5 = o.change5m;
+  const pressure = o.buySell1h;
+  const txns = o.txnIntensity1h ?? 0;
+  const mc = o.marketCap ?? 0;
+  if (mc > 0 && (mc < LOW_CAP_MIN_MC || mc > LOW_CAP_MAX_MC)) {
+    return `${sym} cap is outside the underdog band`;
+  }
+  if (pressure != null && pressure < LOW_CAP_MIN_PRESSURE) {
+    return `${sym} buy pressure is ${Math.round(pressure * 100)}%`;
+  }
+  if (txns < HEAT_MIN_TXNS_1H) {
+    return `${sym} has only ${txns} trades in the hour`;
+  }
+  if (ch5 != null && ch5 > 22) {
+    return `${sym} 5m is a wick at +${ch5.toFixed(0)}%`;
+  }
+  if (ch5 != null && ch5 < 1) {
+    return `${sym} 5m is ${ch5.toFixed(1)}%, not a live push`;
+  }
+  if (ch1 != null && ch1 > 140) {
+    return `${sym} already ran +${ch1.toFixed(0)}% in the hour`;
+  }
+  if (ch1 != null && ch1 < 4) {
+    return `${sym} 1h is ${ch1.toFixed(1)}%`;
+  }
+  return `${sym} did not clear the heat check`;
 }

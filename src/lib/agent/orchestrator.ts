@@ -20,7 +20,7 @@ import {
   presetById,
   type AgentScalpConfig,
 } from "./scalp-config";
-import { isLowCapRunner, lowCapRunnerScore } from "./low-cap";
+import { heatMissReason, isLowCapRunner, lowCapRunnerScore } from "./low-cap";
 import { parseScalpWatches, runScalpWatches } from "./scalp-watch";
 import { decideScalpExit } from "./exit-intelligence";
 import { browseSolanaTokens } from "../solana/browse";
@@ -866,12 +866,17 @@ export async function runExecutionTick(
           .slice(0, entrySlots);
 
         if (aggressiveProfile && candidates.length === 0) {
+          const closest = [...pool].sort(
+            (a, b) => lowCapRunnerScore(b) - lowCapRunnerScore(a),
+          )[0];
           rejects.push({
             side: "BUY",
-            mint: "-",
-            symbol: "-",
+            mint: closest?.mint || "-",
+            symbol: closest?.symbol || "-",
             status: "NO_HEAT",
-            reason: `No heating underdog in ${pool.length} names — need live buy pressure and a green 5m`,
+            reason: closest
+              ? `No buy in ${pool.length} names. Closest: ${heatMissReason(closest)}`
+              : "Heat tape was empty",
           });
         }
 
