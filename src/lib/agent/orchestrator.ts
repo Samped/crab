@@ -801,14 +801,14 @@ export async function runExecutionTick(
             const aggressive = aggressiveProfile;
             const { tokens } = await browseSolanaTokens({
               universe: aggressive ? "heat" : "broad",
-              sort: "volume",
-              limit: aggressive || scalp.huntScope === "anywhere" ? 60 : 25,
-              minPressure: aggressive ? 0.6 : scalp.minEntryPressure,
-              minMarketCapUsd: aggressive ? 20_000 : null,
-              maxMarketCapUsd: aggressive ? 1_500_000 : null,
-              minLiquidityUsd: aggressive ? 8_000 : minLiq * 0.6,
+              sort: aggressive ? "heat" : "volume",
+              limit: aggressive ? 80 : scalp.huntScope === "anywhere" ? 60 : 25,
+              minPressure: aggressive ? 0.52 : scalp.minEntryPressure,
+              minMarketCapUsd: aggressive ? 12_000 : null,
+              maxMarketCapUsd: aggressive ? 2_500_000 : null,
+              minLiquidityUsd: aggressive ? 5_000 : minLiq * 0.6,
               maxAgeHours:
-                aggressive ? 96 : scalp.profile === "full_auto" ? 48 : null,
+                aggressive ? 168 : scalp.profile === "full_auto" ? 48 : null,
             });
             for (const t of tokens) {
               if (held.has(t.mint)) continue;

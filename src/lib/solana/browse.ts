@@ -5,6 +5,7 @@ import {
   pickStableQuotePool,
   cgApiKey,
   cgFetch,
+  gtFetch,
 } from "@/lib/cg-client";
 import { fetchTokenPairs, type DexPair } from "@/lib/dexscreener";
 import {
@@ -45,7 +46,7 @@ export type BrowseSolanaOpts = {
   minPressure?: number | null;
   minLiquidityUsd?: number | null;
   maxAgeHours?: number | null;
-  sort?: "volume" | "mc" | "pressure" | "change" | "age";
+  sort?: "volume" | "mc" | "pressure" | "change" | "age" | "heat";
   limit?: number;
   /** Heat tape skips bluechip pair searches and uses trending plus boosts. */
   universe?: "broad" | "heat";
@@ -186,6 +187,172 @@ async function trendingMintsFromCoinGecko(): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+type GtPool = {
+  relationships?: { base_token?: { data?: { id?: string } } };
+  attributes?: {
+    name?: string;
+    base_token_price_usd?: string;
+    price_change_percentage?: Record<string, string>;
+    volume_usd?: Record<string, string>;
+    reserve_in_usd?: string;
+    market_cap_usd?: string | null;
+    fdv_usd?: string | null;
+    pool_created_at?: string;
+    transactions?: Record<string, { buys?: number; sells?: number }>;
+  };
+};
+
+function numOrNull(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function poolsToTokens(rows: GtPool[]): SolanaBrowseToken[] {
+  const out: SolanaBrowseToken[] = [];
+  for (const row of rows) {
+    const id = row.relationships?.base_token?.data?.id || "";
+    const mint = id.replace(/^solana_/i, "");
+    if (mint.length < 32) continue;
+    const attrs = row.attributes || {};
+    const name = attrs.name || "Unknown";
+    const symbol = name.split("/")[0]?.trim() || "?";
+    if (isBluechipImpersonator(symbol, mint, name)) continue;
+    const hour = attrs.transactions?.h1;
+    const buys = hour?.buys ?? 0;
+    const sells = hour?.sells ?? 0;
+    const txns = buys + sells;
+    const marketCap = numOrNull(attrs.market_cap_usd) ?? numOrNull(attrs.fdv_usd);
+    const liquidityUsd = numOrNull(attrs.reserve_in_usd);
+    if (looksLikeSpoofDepth({ liquidityUsd, marketCap })) continue;
+    const created = attrs.pool_created_at ? Date.parse(attrs.pool_created_at) : NaN;
+    out.push({
+      mint,
+      symbol,
+      name,
+      priceUsd: numOrNull(attrs.base_token_price_usd),
+      marketCap,
+      liquidityUsd,
+      volume1h: numOrNull(attrs.volume_usd?.h1),
+      volume24h: numOrNull(attrs.volume_usd?.h24),
+      change5m: numOrNull(attrs.price_change_percentage?.m5),
+      change1h: numOrNull(attrs.price_change_percentage?.h1),
+      change24h: numOrNull(attrs.price_change_percentage?.h24),
+      txns1h: hour ? txns : null,
+      pressure1h: txns > 0 ? buys / txns : null,
+      ageHours: Number.isFinite(created)
+        ? Math.max(0, (Date.now() - created) / 3_600_000)
+        : null,
+    });
+  }
+  return out;
+}
+
+async function readPoolPage(cgPath: string, gtPath: string): Promise<GtPool[]> {
+  try {
+    const data = (await cgFetch(cgPath, { revalidate: 20 })) as { data?: GtPool[] };
+    if (data.data?.length) return data.data;
+  } catch {
+    /* public on-chain list */
+  }
+  try {
+    const data = (await gtFetch(gtPath, { revalidate: 20 })) as { data?: GtPool[] };
+    return data.data || [];
+  } catch {
+    return [];
+  }
+}
+
+/** Trending, new, and active Solana pools. Wider than the Dex boost list. */
+async function loadHeatTape(): Promise<SolanaBrowseToken[]> {
+  const pages: Array<[string, string]> = [
+    [
+      "/onchain/networks/solana/trending_pools?page=1",
+      "/networks/solana/trending_pools?page=1",
+    ],
+    [
+      "/onchain/networks/solana/trending_pools?page=2",
+      "/networks/solana/trending_pools?page=2",
+    ],
+    [
+      "/onchain/networks/solana/trending_pools?page=3",
+      "/networks/solana/trending_pools?page=3",
+    ],
+    [
+      "/onchain/networks/solana/new_pools?page=1",
+      "/networks/solana/new_pools?page=1",
+    ],
+    [
+      "/onchain/networks/solana/new_pools?page=2",
+      "/networks/solana/new_pools?page=2",
+    ],
+    [
+      "/onchain/networks/solana/pools?page=1&sort=h1_volume_usd_desc",
+      "/networks/solana/pools?page=1&sort=h1_volume_usd_desc",
+    ],
+    [
+      "/onchain/networks/solana/pools?page=2&sort=h1_volume_usd_desc",
+      "/networks/solana/pools?page=2&sort=h1_volume_usd_desc",
+    ],
+    [
+      "/onchain/networks/solana/pools?page=1&sort=h1_price_change_percentage_desc",
+      "/networks/solana/pools?page=1&sort=h1_price_change_percentage_desc",
+    ],
+  ];
+  const [groups, boostsLatest, boostsTop, profiles, takeovers] = await Promise.all([
+    Promise.all(pages.map(([cg, gt]) => readPoolPage(cg, gt))),
+    fetchJson<Array<{ chainId?: string; tokenAddress?: string }>>(
+      "https://api.dexscreener.com/token-boosts/latest/v1",
+    ),
+    fetchJson<Array<{ chainId?: string; tokenAddress?: string }>>(
+      "https://api.dexscreener.com/token-boosts/top/v1",
+    ),
+    fetchJson<Array<{ chainId?: string; tokenAddress?: string }>>(
+      "https://api.dexscreener.com/token-profiles/latest/v1",
+    ),
+    fetchJson<Array<{ chainId?: string; tokenAddress?: string }>>(
+      "https://api.dexscreener.com/community-takeovers/latest/v1",
+    ),
+  ]);
+
+  const byMint = new Map<string, SolanaBrowseToken>();
+  for (const rows of groups) {
+    for (const token of poolsToTokens(rows)) {
+      const prev = byMint.get(token.mint);
+      if (!prev || (token.volume1h ?? 0) > (prev.volume1h ?? 0)) {
+        byMint.set(token.mint, token);
+      }
+    }
+  }
+
+  const extra: string[] = [];
+  for (const list of [boostsLatest, boostsTop, profiles, takeovers]) {
+    if (!Array.isArray(list)) continue;
+    for (const row of list) {
+      if (row.chainId !== "solana" || !row.tokenAddress) continue;
+      if (byMint.has(row.tokenAddress)) continue;
+      if (isBluechipImpersonator("SOL", row.tokenAddress)) continue;
+      extra.push(row.tokenAddress);
+    }
+  }
+  const sample = [...new Set(extra)].slice(0, 40);
+  for (let i = 0; i < sample.length; i += 10) {
+    const batch = sample.slice(i, i + 10);
+    const pairs = await Promise.all(batch.map((mint) => fetchTokenPairs(mint)));
+    for (const group of pairs) {
+      for (const pair of group) {
+        const token = pairToToken(pair);
+        if (!token) continue;
+        const prev = byMint.get(token.mint);
+        if (!prev || (token.liquidityUsd ?? 0) > (prev.liquidityUsd ?? 0)) {
+          byMint.set(token.mint, token);
+        }
+      }
+    }
+  }
+  return [...byMint.values()];
 }
 
 /** Overlay CoinGecko spot/MC/liq onto a browse row when available. */
@@ -365,6 +532,14 @@ function sortTokens(
     if (s === "pressure") return (b.pressure1h ?? 0) - (a.pressure1h ?? 0);
     if (s === "change") return (b.change1h ?? 0) - (a.change1h ?? 0);
     if (s === "age") return (a.ageHours ?? 1e9) - (b.ageHours ?? 1e9);
+    if (s === "heat") {
+      const heat = (t: SolanaBrowseToken) => {
+        const push = Math.max(0, t.change5m ?? 0);
+        const hour = (t.change1h ?? 0) > 0 && (t.change1h ?? 0) < 80 ? t.change1h ?? 0 : 0;
+        return (t.pressure1h ?? 0) * 40 + push * 2 + hour * 0.35 + Math.min(20, (t.txns1h ?? 0) / 40);
+      };
+      return heat(b) - heat(a);
+    }
     return (b.volume1h ?? b.volume24h ?? 0) - (a.volume1h ?? a.volume24h ?? 0);
   });
 }
@@ -378,6 +553,15 @@ export async function browseSolanaTokens(
 ): Promise<{ tokens: SolanaBrowseToken[]; scanned: number }> {
   const q = opts.q?.trim();
   const searching = Boolean(q);
+  if (!searching && opts.universe === "heat") {
+    const heat = await loadHeatTape();
+    const list = sortTokens(
+      heat.filter((token) => passesFilters(token, opts)),
+      opts.sort || "heat",
+    );
+    const limit = Math.min(120, Math.max(10, opts.limit ?? 80));
+    return { tokens: list.slice(0, limit), scanned: heat.length };
+  }
   const pairs = await seedUniverse(q, opts.universe);
   // Preserve search relevance order from resolveSolanaSearch
   const orderedMints = pairs

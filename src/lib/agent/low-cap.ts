@@ -119,5 +119,14 @@ export function heatMissReason(o: Scored): string {
   if (ch1 != null && ch1 < 4) {
     return `${sym} 1h is ${ch1.toFixed(1)}%`;
   }
-  return `${sym} did not clear the heat check`;
+  const liq = o.liquidityUsd ?? 0;
+  const turn = mc > 0 && o.volume1h ? o.volume1h / mc : 0;
+  const volToLiq = liq > 0 && o.volume1h ? o.volume1h / liq : 0;
+  if (turn < 0.08 && volToLiq < 0.4) {
+    return `${sym} volume is quiet versus its size`;
+  }
+  if (o.ageHours != null && o.ageHours > 96) {
+    return `${sym} is ${Math.round(o.ageHours)}h old`;
+  }
+  return `${sym} 1h ${ch1?.toFixed(1) ?? "?"}%, 5m ${ch5?.toFixed(1) ?? "?"}%`;
 }
