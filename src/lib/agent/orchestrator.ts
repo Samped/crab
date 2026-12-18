@@ -21,6 +21,7 @@ import {
   type AgentScalpConfig,
 } from "./scalp-config";
 import { heatMissReason, isLowCapRunner, lowCapRunnerScore } from "./low-cap";
+import { estimatePayoff } from "./payoff";
 import { parseScalpWatches, runScalpWatches } from "./scalp-watch";
 import { decideScalpExit } from "./exit-intelligence";
 import { browseSolanaTokens } from "../solana/browse";
@@ -476,6 +477,7 @@ export async function runExecutionTick(
       minEntryPressure: fast.minEntryPressure,
       huntScoreFloor: fast.huntScoreFloor,
       maxEntriesPerTick: fast.maxEntriesPerTick,
+      maxConcurrentOverride: fast.maxConcurrentOverride,
       sizeAggression: fast.sizeAggression,
       ignoreCalibHalt: true,
       stopLossPct: fast.stopLossPct,
@@ -763,12 +765,18 @@ export async function runExecutionTick(
         calib.enterHitRate1h != null &&
         calib.enterHitRate1h < 0.45;
       const effectiveFloor = calibTight ? huntFloor + 6 : huntFloor;
-      const minSafety = Math.min(stage.minSafety, scalp.minSafety);
-      const minExec = Math.min(stage.minExec, scalp.minExec);
-      const minLiq = Math.min(
-        stage.id === "S0" ? 20_000 : 12_000,
-        scalp.minLiquidityUsd,
-      );
+      const minSafety = aggressiveProfile
+        ? Math.max(scalp.minSafety, stage.minSafety)
+        : Math.min(stage.minSafety, scalp.minSafety);
+      const minExec = aggressiveProfile
+        ? Math.max(scalp.minExec, stage.minExec)
+        : Math.min(stage.minExec, scalp.minExec);
+      const minLiq = aggressiveProfile
+        ? Math.max(12_000, scalp.minLiquidityUsd)
+        : Math.min(
+            stage.id === "S0" ? 20_000 : 12_000,
+            scalp.minLiquidityUsd,
+          );
 
       if (
         !aggressiveProfile &&
@@ -829,6 +837,42 @@ export async function runExecutionTick(
         }
 
         const entrySlots = Math.min(slots, scalp.maxEntriesPerTick);
+        let payoffMultiple = 2;
+        let payoffSizeCut = 1;
+        if (aggressiveProfile) {
+          const recent = await prisma.position.findMany({
+            where: { deskId, status: "CLOSED" },
+            orderBy: { closedAt: "desc" },
+            take: 8,
+            select: { realizedPnl: true },
+          });
+          const booked = recent.reduce((sum, row) => sum + row.realizedPnl, 0);
+          if (recent.length >= 4 && booked < 0) {
+            payoffMultiple = 2.2;
+            payoffSizeCut = 0.7;
+          }
+        }
+        const planSol = Math.min(
+          policy.maxPositionSol,
+          (equityUsd / solUsd) * (stage.riskPct || 0.1),
+        );
+        const planSizeUsd = Math.max(5, planSol * solUsd * scalp.sizeAggression);
+        const payoffByMint = new Map(
+          aggressiveProfile
+            ? pool.map((o) => [
+                o.mint,
+                estimatePayoff({
+                  change1h: o.change1h,
+                  change5m: o.change5m,
+                  pressure: o.buySell1h,
+                  liquidityUsd: o.liquidityUsd,
+                  sizeUsd: planSizeUsd,
+                  stopLossPct: scalp.stopLossPct,
+                  multiple: payoffMultiple,
+                }),
+              ] as const)
+            : [],
+        );
         const candidates = pool
           .filter((o) => {
             if (held.has(o.mint)) return false;
@@ -853,30 +897,43 @@ export async function runExecutionTick(
             ) {
               return false;
             }
-            if (scalp.profile === "aggressive_meme" && !isLowCapRunner(o)) {
-              return false;
-            }
+            if (aggressiveProfile && !isLowCapRunner(o)) return false;
+            if (aggressiveProfile && !payoffByMint.get(o.mint)?.pass) return false;
             return true;
           })
-          .sort((a, b) =>
-            scalp.profile === "aggressive_meme"
-              ? lowCapRunnerScore(b) - lowCapRunnerScore(a)
-              : (b.huntScore ?? b.profitScore) - (a.huntScore ?? a.profitScore),
-          )
+          .sort((a, b) => {
+            if (!aggressiveProfile) {
+              return (b.huntScore ?? b.profitScore) - (a.huntScore ?? a.profitScore);
+            }
+            const ratio =
+              (payoffByMint.get(b.mint)?.ratio ?? 0) -
+              (payoffByMint.get(a.mint)?.ratio ?? 0);
+            if (Math.abs(ratio) > 0.05) return ratio;
+            return lowCapRunnerScore(b) - lowCapRunnerScore(a);
+          })
           .slice(0, entrySlots);
 
         if (aggressiveProfile && candidates.length === 0) {
-          const closest = [...pool].sort(
-            (a, b) => lowCapRunnerScore(b) - lowCapRunnerScore(a),
-          )[0];
+          const ranked = [...pool].sort((a, b) => {
+            const ratio =
+              (payoffByMint.get(b.mint)?.ratio ?? 0) -
+              (payoffByMint.get(a.mint)?.ratio ?? 0);
+            if (Math.abs(ratio) > 0.05) return ratio;
+            return lowCapRunnerScore(b) - lowCapRunnerScore(a);
+          });
+          const runner = ranked.find((o) => isLowCapRunner(o));
+          const closest = runner || ranked[0];
+          const pay = closest ? payoffByMint.get(closest.mint) : undefined;
           rejects.push({
             side: "BUY",
             mint: closest?.mint || "-",
             symbol: closest?.symbol || "-",
-            status: "NO_HEAT",
-            reason: closest
-              ? `No buy in ${pool.length} names. Closest: ${heatMissReason(closest)}`
-              : "Heat tape was empty",
+            status: "NO_EDGE",
+            reason: !closest
+              ? "Heat tape was empty"
+              : runner && pay
+                ? `No buy in ${pool.length} names. ${closest.symbol} skipped. ${pay.reason}`
+                : `No buy in ${pool.length} names. Closest: ${heatMissReason(closest)}`,
           });
         }
 
@@ -950,13 +1007,16 @@ export async function runExecutionTick(
           }
 
           let amountSol = Math.min(
-            sized.sol * scalp.sizeAggression,
+            sized.sol * scalp.sizeAggression * payoffSizeCut,
             policy.maxPositionSol,
           );
           amountSol = Math.round(Math.max(0.01, amountSol) * 1000) / 1000;
           if (calibTight) {
             amountSol = Math.round(amountSol * 0.75 * 1000) / 1000;
           }
+          const pay = payoffByMint.get(o.mint);
+          const targetPct =
+            pay && pay.upsidePct > 0 ? pay.upsidePct : takeProfitPct;
 
           const result = await proposeAndMaybeExecute({
             deskId,
@@ -966,6 +1026,8 @@ export async function runExecutionTick(
             amountSol,
             mode: agent.mode,
             reason: `Agent ${scalp.profile}/${stage.id}: ${o.huntReason || o.headline || o.symbol}${
+              pay ? ` · ${pay.reason}` : ""
+            }${
               scalp.profile === "aggressive_meme" && o.marketCap
                 ? ` · low-cap $${Math.round(o.marketCap).toLocaleString()}`
                 : ""
@@ -974,7 +1036,7 @@ export async function runExecutionTick(
             solUsd,
             priority: "scalp",
             stopLossPct,
-            takeProfitPct,
+            takeProfitPct: targetPct,
             equityUsd,
           });
 

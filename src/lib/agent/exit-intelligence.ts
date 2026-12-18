@@ -107,17 +107,17 @@ export function decideScalpExit(args: {
   }
 
   if (thesisKill) {
-    if (cfg.profile === "aggressive_meme" && changePct >= 8) {
+    if (cfg.profile === "aggressive_meme" && changePct > 0) {
       return {
-        hitPartial: true,
+        hitPartial: false,
         hitTp: false,
         hitSl: false,
         hitTrail: false,
         hitNarrativeFade: false,
         hitTimeStop: false,
         thesisKill: true,
-        sellFraction: changePct >= 14 ? 0.7 : 0.55,
-        reason: `Heat fading · bank +${changePct.toFixed(1)}%`,
+        sellFraction: 1,
+        reason: `Thesis done · bank +${changePct.toFixed(1)}%`,
       };
     }
     const keepWinner =
