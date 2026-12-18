@@ -2,14 +2,26 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { runExecutionTick } from "@/lib/agent/orchestrator";
 
-/** Cron/worker endpoint: tick armed desks + desks with open risk. Protect with CRAB_WORKER_SECRET. */
-export async function POST(req: Request) {
-  const secret = process.env.CRAB_WORKER_SECRET;
-  if (secret) {
-    const hdr = req.headers.get("x-crab-worker-secret");
-    if (hdr !== secret) {
-      return NextResponse.json({ error: "forbidden" }, { status: 403 });
-    }
+export const maxDuration = 60;
+
+function workerAuthorized(req: Request): boolean {
+  const worker = process.env.CRAB_WORKER_SECRET;
+  const cron = process.env.CRON_SECRET;
+  if (!worker && !cron) return true;
+  const bearer = req.headers
+    .get("authorization")
+    ?.replace(/^Bearer\s+/i, "")
+    .trim();
+  const hdr = req.headers.get("x-crab-worker-secret");
+  if (worker && (hdr === worker || bearer === worker)) return true;
+  if (cron && bearer === cron) return true;
+  return false;
+}
+
+/** Cron/worker endpoint: tick armed desks + desks with open risk. */
+async function tick(req: Request) {
+  if (!workerAuthorized(req)) {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 
   const [armed, openPos] = await Promise.all([
@@ -51,4 +63,13 @@ export async function POST(req: Request) {
     }
   }
   return NextResponse.json({ count: results.length, results });
+}
+
+export async function POST(req: Request) {
+  return tick(req);
+}
+
+/** Vercel Cron calls GET. */
+export async function GET(req: Request) {
+  return tick(req);
 }

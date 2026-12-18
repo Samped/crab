@@ -1,48 +1,77 @@
 import type { ResearchOpportunity } from "@/lib/research/types";
 
-/** Room for a multiple, still large enough to exit. */
-export const LOW_CAP_MIN_MC = 25_000;
-export const LOW_CAP_MAX_MC = 2_000_000;
+/** Underdog band: room left, still deep enough to sell. */
+export const LOW_CAP_MIN_MC = 20_000;
+export const LOW_CAP_MAX_MC = 1_500_000;
+
+/** Buys as a share of buys+sells over the last hour. */
+export const LOW_CAP_MIN_PRESSURE = 0.64;
+
+/** Ignore a 100% buy ratio built from a handful of trades. */
+export const HEAT_MIN_TXNS_1H = 30;
 
 type Scored = ResearchOpportunity & { huntScore?: number };
 
-/** Share of buys in the last hour. Below this, aggressive mode will not enter. */
-export const LOW_CAP_MIN_PRESSURE = 0.62;
-
 /**
- * Aggressive entries: small caps with real buy pressure that have not
- * already made the move. Safety and execution are checked later.
+ * Aggressive entries: a small cap that is being bought right now.
+ * The 1h candle cannot already be vertical, and the last 5 minutes
+ * still has to be green. Safety and execution are checked later.
  */
 export function isLowCapRunner(o: Scored): boolean {
   const mc = o.marketCap ?? 0;
   if (!(mc >= LOW_CAP_MIN_MC && mc <= LOW_CAP_MAX_MC)) return false;
-  const ch1 = o.change1h ?? 0;
-  if (ch1 > 80 || ch1 < -8) return false;
+  const liq = o.liquidityUsd ?? 0;
+  if (liq < 8_000) return false;
+
   const pressure = o.buySell1h ?? 0;
   if (pressure < LOW_CAP_MIN_PRESSURE) return false;
+  const txns = o.txnIntensity1h ?? 0;
+  if (txns < HEAT_MIN_TXNS_1H) return false;
+
+  const ch1 = o.change1h ?? 0;
+  if (ch1 < 4 || ch1 > 55) return false;
+
+  const ch5 = o.change5m;
+  const pushingNow =
+    ch5 != null ? ch5 >= 1 && ch5 <= 20 : ch1 >= 8 && ch1 <= 35 && pressure >= 0.7;
+  if (!pushingNow) return false;
+
+  const turn = mc > 0 && o.volume1h ? o.volume1h / mc : 0;
+  const volToLiq = liq > 0 && o.volume1h ? o.volume1h / liq : 0;
+  if (turn < 0.08 && volToLiq < 0.4) return false;
+
+  const age = o.ageHours;
+  if (age != null && age < 0.4 && liq < 20_000) return false;
+  if (age != null && age > 96) return false;
   return true;
 }
 
+/** Rank live heat above a coin that already ran. */
 export function lowCapRunnerScore(o: Scored): number {
   const mc = o.marketCap ?? 0;
   const ch1 = o.change1h ?? 0;
+  const ch5 = o.change5m ?? 0;
   const pressure = o.buySell1h ?? 0;
   const turn = mc > 0 && o.volume1h ? o.volume1h / mc : 0;
-  let score = (o.huntScore ?? o.profitScore ?? 40) * 0.3;
+  let score = 0;
 
-  if (mc > 0 && mc <= 150_000) score += 36;
-  else if (mc <= 400_000) score += 28;
-  else if (mc <= 1_000_000) score += 16;
-  else if (mc <= LOW_CAP_MAX_MC) score += 6;
+  if (mc > 0 && mc <= 120_000) score += 28;
+  else if (mc <= 400_000) score += 22;
+  else if (mc <= 800_000) score += 12;
+  else if (mc <= LOW_CAP_MAX_MC) score += 4;
 
-  if (ch1 >= 5 && ch1 <= 30) score += 18;
-  else if (ch1 > 30 && ch1 <= 60) score += 6;
-  else if (ch1 > 60) score -= 22;
+  if (pressure >= 0.75) score += 30;
+  else if (pressure >= 0.68) score += 18;
+  else if (pressure >= LOW_CAP_MIN_PRESSURE) score += 8;
 
-  if (pressure >= 0.72) score += 22;
-  else if (pressure >= LOW_CAP_MIN_PRESSURE) score += 12;
+  if (ch5 >= 2 && ch5 <= 12) score += 24;
+  else if (ch5 > 12 && ch5 <= 20) score += 8;
 
-  if (turn >= 0.12 && turn <= 2.5) score += 10;
-  if ((o.ageHours ?? 99) <= 18) score += 8;
+  if (ch1 >= 8 && ch1 <= 25) score += 16;
+  else if (ch1 > 25 && ch1 <= 40) score += 6;
+  else if (ch1 > 40) score -= 14;
+
+  if (turn >= 0.2 && turn <= 3) score += 10;
+  if ((o.txnIntensity1h ?? 0) >= 80) score += 6;
   return score;
 }

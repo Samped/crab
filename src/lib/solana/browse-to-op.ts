@@ -11,7 +11,7 @@ export function browseTokenToOpportunity(
     symbol: t.symbol,
     name: t.name,
     priceUsd: t.priceUsd,
-    change5m: null,
+    change5m: t.change5m,
     change1h: t.change1h,
     change6h: null,
     change24h: t.change24h,
@@ -23,7 +23,7 @@ export function browseTokenToOpportunity(
     ageHours: t.ageHours,
     buySell5m: null,
     buySell1h: t.pressure1h,
-    txnIntensity1h: null,
+    txnIntensity1h: t.txns1h,
     volToLiq1h:
       t.liquidityUsd && t.volume1h && t.liquidityUsd > 0
         ? t.volume1h / t.liquidityUsd

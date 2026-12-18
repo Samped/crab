@@ -23,8 +23,11 @@ export type SolanaBrowseToken = {
   liquidityUsd: number | null;
   volume1h: number | null;
   volume24h: number | null;
+  change5m: number | null;
   change1h: number | null;
   change24h: number | null;
+  /** Buys + sells in the last hour. */
+  txns1h: number | null;
   /** Buy pressure 0–1 (buys / (buys+sells) over 1h) */
   pressure1h: number | null;
   ageHours: number | null;
@@ -44,6 +47,8 @@ export type BrowseSolanaOpts = {
   maxAgeHours?: number | null;
   sort?: "volume" | "mc" | "pressure" | "change" | "age";
   limit?: number;
+  /** Heat tape skips bluechip pair searches and uses trending plus boosts. */
+  universe?: "broad" | "heat";
 };
 
 function ageHoursFromPair(p: DexPair): number | null {
@@ -82,8 +87,13 @@ function pairToToken(p: DexPair): SolanaBrowseToken | null {
     liquidityUsd,
     volume1h: p.volume?.h1 ?? null,
     volume24h: p.volume?.h24 ?? null,
+    change5m: p.priceChange?.m5 ?? null,
     change1h: p.priceChange?.h1 ?? null,
     change24h: p.priceChange?.h24 ?? null,
+    txns1h:
+      p.txns?.h1 != null
+        ? (p.txns.h1.buys ?? 0) + (p.txns.h1.sells ?? 0)
+        : null,
     pressure1h: pressureFromPair(p),
     ageHours: ageHoursFromPair(p),
     dexUrl: p.url,
@@ -140,7 +150,9 @@ async function nativeSolFromCoinGecko(): Promise<SolanaBrowseToken | null> {
       liquidityUsd: topPool?.reserveUsd ?? null,
       volume1h: null,
       volume24h: market.volume24hUsd,
+      change5m: null,
       change1h: market.change1hPct,
+      txns1h: null,
       change24h: market.change24hPct,
       pressure1h: null,
       ageHours: null,
@@ -194,12 +206,17 @@ async function hydrateFromCoinGecko(
     const top =
       pickStableQuotePool(t.mint, pools, STABLE_MINTS) ||
       [...pools].sort((a, b) => b.reserveUsd - a.reserveUsd)[0];
+    const cgMc = tok.marketCapUsd ?? tok.fdvUsd ?? null;
+    const marketCap =
+      t.marketCap != null && cgMc != null && cgMc > t.marketCap * 4
+        ? t.marketCap
+        : (cgMc ?? t.marketCap);
     return {
       ...t,
       symbol: tok.symbol || t.symbol,
       name: tok.name || t.name,
       priceUsd: tok.priceUsd ?? t.priceUsd,
-      marketCap: tok.marketCapUsd ?? tok.fdvUsd ?? t.marketCap,
+      marketCap,
       volume24h: tok.volume24hUsd ?? t.volume24h,
       // Deepest mint/stable pool only — never junk high-reserve pairs.
       liquidityUsd: top?.reserveUsd ?? t.liquidityUsd,
@@ -209,7 +226,10 @@ async function hydrateFromCoinGecko(
   }
 }
 
-async function seedUniverse(query?: string): Promise<DexPair[]> {
+async function seedUniverse(
+  query?: string,
+  universe: BrowseSolanaOpts["universe"] = "broad",
+): Promise<DexPair[]> {
   const map = new Map<string, DexPair>();
   const add = (pairs: DexPair[]) => {
     for (const p of pairs) {
@@ -246,8 +266,9 @@ async function seedUniverse(query?: string): Promise<DexPair[]> {
     return [...map.values()];
   }
 
-  // No query: CoinGecko trending + liquid Dex seeds (never Dex "SOL" search)
+  // No query: CoinGecko trending + Dex boosts. Broad also adds liquid seeds.
   const trending = await trendingMintsFromCoinGecko();
+  const heatOnly = universe === "heat";
   const [boostsLatest, boostsTop, profiles, usdc, ray, wsolPairs] =
     await Promise.all([
       fetchJson<Array<{ chainId?: string; tokenAddress?: string }>>(
@@ -259,9 +280,9 @@ async function seedUniverse(query?: string): Promise<DexPair[]> {
       fetchJson<Array<{ chainId?: string; tokenAddress?: string }>>(
         "https://api.dexscreener.com/token-profiles/latest/v1",
       ),
-      searchSolanaPairsWide("USDC"),
-      searchSolanaPairsWide("raydium"),
-      fetchTokenPairs(WSOL_MINT),
+      heatOnly ? Promise.resolve([]) : searchSolanaPairsWide("USDC"),
+      heatOnly ? Promise.resolve([]) : searchSolanaPairsWide("raydium"),
+      heatOnly ? Promise.resolve([]) : fetchTokenPairs(WSOL_MINT),
     ]);
 
   add(wsolPairs);
@@ -326,7 +347,8 @@ function passesFilters(t: SolanaBrowseToken, opts: BrowseSolanaOpts): boolean {
   }
   if (
     opts.maxAgeHours != null &&
-    (t.ageHours == null || t.ageHours > opts.maxAgeHours)
+    t.ageHours != null &&
+    t.ageHours > opts.maxAgeHours
   ) {
     return false;
   }
@@ -356,7 +378,7 @@ export async function browseSolanaTokens(
 ): Promise<{ tokens: SolanaBrowseToken[]; scanned: number }> {
   const q = opts.q?.trim();
   const searching = Boolean(q);
-  const pairs = await seedUniverse(q);
+  const pairs = await seedUniverse(q, opts.universe);
   // Preserve search relevance order from resolveSolanaSearch
   const orderedMints = pairs
     .map((p) => p.baseToken?.address)

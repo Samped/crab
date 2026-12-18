@@ -474,7 +474,10 @@ export async function runExecutionTick(
       minExec: fast.minExec,
       minLiquidityUsd: fast.minLiquidityUsd,
       minEntryPressure: fast.minEntryPressure,
-      ignoreCalibHalt: false,
+      huntScoreFloor: fast.huntScoreFloor,
+      maxEntriesPerTick: fast.maxEntriesPerTick,
+      sizeAggression: fast.sizeAggression,
+      ignoreCalibHalt: true,
       stopLossPct: fast.stopLossPct,
       takeProfitPct: fast.takeProfitPct,
       partialTpPct: fast.partialTpPct,
@@ -730,19 +733,25 @@ export async function runExecutionTick(
         ).map((p) => p.mint),
       );
 
+      const aggressiveProfile = scalp.profile === "aggressive_meme";
       let brief;
-      try {
-        brief = await runProfitHunt(undefined, equityUsd);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "hunt failed";
-        rejects.push({
-          side: "BUY",
-          mint: "-",
-          symbol: "-",
-          status: "FAILED",
-          reason: message,
-        });
+      if (aggressiveProfile) {
+        // Heat tape is the book. The full hunt is slow and mostly not underdogs.
         brief = null;
+      } else {
+        try {
+          brief = await runProfitHunt(undefined, equityUsd);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "hunt failed";
+          rejects.push({
+            side: "BUY",
+            mint: "-",
+            symbol: "-",
+            status: "FAILED",
+            reason: message,
+          });
+          brief = null;
+        }
       }
 
       const calib = await getCalibration();
@@ -762,6 +771,7 @@ export async function runExecutionTick(
       );
 
       if (
+        !aggressiveProfile &&
         !scalp.ignoreCalibHalt &&
         calib.samples >= 30 &&
         calib.enterHitRate1h != null &&
@@ -780,28 +790,34 @@ export async function runExecutionTick(
         // Wide / anywhere: also pull hot Solana tape for full-autonomy hunting
         if (scalp.huntScope === "wide" || scalp.huntScope === "anywhere") {
           try {
-            const aggressive = scalp.profile === "aggressive_meme";
+            const aggressive = aggressiveProfile;
             const { tokens } = await browseSolanaTokens({
-              sort: aggressive ? "change" : "volume",
-              limit: aggressive || scalp.huntScope === "anywhere" ? 50 : 25,
-              minPressure: scalp.minEntryPressure,
-              minLiquidityUsd: minLiq * 0.6,
+              universe: aggressive ? "heat" : "broad",
+              sort: "volume",
+              limit: aggressive || scalp.huntScope === "anywhere" ? 60 : 25,
+              minPressure: aggressive ? 0.6 : scalp.minEntryPressure,
+              minMarketCapUsd: aggressive ? 20_000 : null,
+              maxMarketCapUsd: aggressive ? 1_500_000 : null,
+              minLiquidityUsd: aggressive ? 8_000 : minLiq * 0.6,
               maxAgeHours:
-                aggressive ? 24 : scalp.profile === "full_auto" ? 48 : null,
+                aggressive ? 96 : scalp.profile === "full_auto" ? 48 : null,
             });
             for (const t of tokens) {
               if (held.has(t.mint)) continue;
               if (pool.some((o) => o.mint === t.mint)) continue;
               const stub = browseTokenToOpportunity(t);
-              // Synthetic hunt score from tape heat
-              const heat =
-                Math.min(40, (t.volume1h ?? 0) / 2_000) +
-                Math.min(30, (t.pressure1h ?? 0.5) * 40) +
-                Math.min(20, Math.max(0, t.change1h ?? 0)) +
-                (t.ageHours != null && t.ageHours < 12 ? 10 : 0);
-              stub.huntScore = Math.round(Math.min(95, 45 + heat));
+              const heat = aggressive
+                ? lowCapRunnerScore(stub)
+                : Math.min(40, (t.volume1h ?? 0) / 2_000) +
+                  Math.min(30, (t.pressure1h ?? 0.5) * 40) +
+                  Math.min(20, Math.max(0, t.change1h ?? 0)) +
+                  (t.ageHours != null && t.ageHours < 12 ? 10 : 0);
+              stub.huntScore = Math.round(
+                Math.min(95, aggressive ? 58 + heat * 0.35 : 45 + heat),
+              );
               stub.urgency =
-                (t.pressure1h ?? 0) >= 0.58 && (t.change1h ?? 0) > 3
+                (t.pressure1h ?? 0) >= 0.64 &&
+                ((t.change5m ?? 0) >= 1 || (t.change1h ?? 0) >= 6)
                   ? "NOW"
                   : "SOON";
               stub.action = "ENTER";
@@ -848,6 +864,16 @@ export async function runExecutionTick(
               : (b.huntScore ?? b.profitScore) - (a.huntScore ?? a.profitScore),
           )
           .slice(0, entrySlots);
+
+        if (aggressiveProfile && candidates.length === 0) {
+          rejects.push({
+            side: "BUY",
+            mint: "-",
+            symbol: "-",
+            status: "NO_HEAT",
+            reason: `No heating underdog in ${pool.length} names — need live buy pressure and a green 5m`,
+          });
+        }
 
         const stopLossPct = scalp.stopLossPct;
         const takeProfitPct = scalp.takeProfitPct;
