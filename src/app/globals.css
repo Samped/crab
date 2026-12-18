@@ -3789,6 +3789,7 @@ input {
 
 .desk-cfg__tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
   flex-shrink: 0;
 }
@@ -4086,6 +4087,26 @@ input {
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink);
+}
+
+.desk-cfg__plans {
+  list-style: none;
+  margin: 0.8rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.desk-cfg__plans li {
+  padding-top: 0.55rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.desk-cfg__plans p {
+  margin: 0.2rem 0;
+  font-size: 0.72rem;
+  color: rgba(244, 242, 236, 0.65);
 }
 
 .desk-cfg__hint {

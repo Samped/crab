@@ -21,6 +21,7 @@ import {
   type AgentScalpConfig,
 } from "./scalp-config";
 import { isLowCapRunner, lowCapRunnerScore } from "./low-cap";
+import { parseScalpWatches, runScalpWatches } from "./scalp-watch";
 import { decideScalpExit } from "./exit-intelligence";
 import { browseSolanaTokens } from "../solana/browse";
 import { browseTokenToOpportunity } from "../solana/browse-to-op";
@@ -565,7 +566,14 @@ export async function runExecutionTick(
     where: { deskId, status: "OPEN" },
   });
 
+  const watchMints = new Set(
+    parseScalpWatches(agent.scalpWatchJson)
+      .filter((w) => w.status === "watching" || w.status === "live")
+      .map((w) => w.mint),
+  );
+
   const exitJobs = opens.map(async (pos) => {
+    if (watchMints.has(pos.mint)) return null;
     const priceUsd = await markPriceUsd(
       pos.mint,
       pos.markPriceUsd || pos.entryPriceUsd,
@@ -661,6 +669,29 @@ export async function runExecutionTick(
     if (!a) continue;
     if (a.status === "FILLED" || a.status === "DRY_RUN") exits.push(a);
     else rejects.push(a);
+  }
+
+  const watched = await runScalpWatches({
+    deskId,
+    plansJson: agent.scalpWatchJson,
+    solUsd,
+    entriesAllowed,
+    equityUsd,
+    mode: agent.mode,
+  });
+  for (const action of watched.actions) {
+    if (
+      action.status === "FILLED" ||
+      action.status === "DRY_RUN" ||
+      action.status === "SUBMITTED"
+    ) {
+      if (action.side === "BUY") entries.push(action);
+      else exits.push(action);
+    } else if (action.status === "EXPIRED") {
+      rejects.push(action);
+    } else if (action.status && action.status !== "WATCHING") {
+      rejects.push(action);
+    }
   }
 
   const openNow = await prisma.position.count({

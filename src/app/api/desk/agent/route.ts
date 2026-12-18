@@ -186,6 +186,16 @@ export async function PATCH(req: NextRequest) {
                     : JSON.stringify(body.scalpConfigJson),
             }
           : {}),
+        ...(body.scalpWatchJson !== undefined
+          ? {
+              scalpWatchJson:
+                body.scalpWatchJson == null
+                  ? null
+                  : typeof body.scalpWatchJson === "string"
+                    ? body.scalpWatchJson
+                    : JSON.stringify(body.scalpWatchJson),
+            }
+          : {}),
       },
     });
     await audit(membership.deskId, "agent.updated", body);

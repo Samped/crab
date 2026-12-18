@@ -46,11 +46,13 @@ The scheduler starts with the Node server unless `CRAB_AGENT_SCHEDULER=0`. Run o
 | Dashboard | `/app/dashboard` | Status, session wallet, open book, ledger, arm, tick, flatten, kill |
 | Documentation | `/docs` | Architecture, API, operations, and security, rendered from `docs/` |
 
-The hunt desk has three modes.
+The hunt desk has three tape modes.
 
 - **All** browses Solana with market-cap, volume, buy-pressure, and sort controls.
 - **Hunt** ranks a profit ladder and shows why a name is on it.
 - **Research** builds a brief for one query.
+
+The config row on that desk is **Filter**, **Agent**, **Policy**, **Hunt**, and **Scalp**. Filter, Agent, Policy, and Hunt set how the desk searches and how the general agent trades. Scalp is a separate order: one coin, with the prices the operator typed. The dashboard can send SOL out of the agent wallet or the connected Phantom wallet, and it lists each agent action with the Solana signature when one exists.
 
 The header shows two balances once a session exists. **Agent** is the session wallet marked in USD. **Wallet** is the on-chain SOL balance. Both stay blank until sign-in.
 
@@ -80,7 +82,7 @@ Phantom signs a login message. The server checks the ed25519 signature and store
 
 The trading key is not the Phantom key. `src/lib/session-wallet.ts` generates a Solana keypair. `src/lib/crypto.ts` seals the secret with AES-256-GCM. The key is `scrypt(CRAB_SESSION_SECRET, "crab-session-salt", 32)`. The salt is fixed, so the secret's entropy is the security of every stored wallet. Set a unique `CRAB_SESSION_SECRET` before the first wallet is created. Rotating it does not rewrite old ciphertext. Wallets created under the development fallback string in code should be treated as compromised if that build is public.
 
-Anyone who can read the database and the session secret can spend the session budget. Backups of `prisma/dev.db` are custody material.
+Anyone who can read the database and the session secret can spend the session budget. Database backups are custody material.
 
 ## Market data
 
@@ -108,6 +110,22 @@ Both flags must allow a broadcast. `CRAB_DRY_RUN=1` wins even if the browser fla
 | SOL required | No | Yes, in the session wallet |
 
 `NEXT_PUBLIC_*` values are compiled into the client. Change them and restart `next dev`, or rebuild, before judging the UI.
+
+## Scalp watch
+
+Scalp is for one coin the operator already chose. Look the coin up by name, symbol, or contract, then set the order:
+
+| Field | What the agent does with it |
+|---|---|
+| Buy at or below (USD) | Buys only when the mark is at or under this price |
+| Size (SOL) | Order size, still subject to the risk policy |
+| Watch for entry (hours) | How long to wait for that buy price. After the window, the watch expires and nothing is bought |
+| Stop loss % | Sells the position when the loss from entry reaches this percent |
+| Take profits | Up to five prices. Each row is a USD price and the percent of the remaining position to sell there |
+
+**Start buy watch** saves the plan, turns the agent on, and sets the mode to scalp. Each tick checks that coin. A buy that fails policy is not sent. Once the position is open, the agent sells on those take-profit prices and at the stop, and it does not apply the normal hunt exits to that mint. **Stop** cancels a watch that is still waiting or still live. The desk keeps up to twelve plans.
+
+A buy price above the current mark can fill on the next tick. A stop sells the whole remaining position. Take-profit percents apply to what is still held, not to the original size. None of this makes a profit certain. The same kill switch, pause, size, and loss caps still apply to the buy.
 
 Trading uses `NEXT_PUBLIC_SOLANA_RPC_URL`. The public mainnet endpoint will rate-limit a desk that ticks every 8 to 12 seconds. Put a dedicated RPC there before leaving an agent armed.
 
@@ -157,7 +175,7 @@ cp .env.example .env.local
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | SQLite URL. `file:./dev.db` is resolved under `prisma/`. |
+| `DATABASE_URL` | yes | Postgres URL. Use this for migrations. |
 | `COINGECKO_API_KEY` | yes for real data | Pro or Analyst key. Never commit it. |
 | `CRAB_SESSION_SECRET` | yes outside a private laptop | Passphrase for session-wallet encryption. |
 | `NEXT_PUBLIC_SOLANA_RPC_URL` | yes | Cluster for balances, safety reads, and swaps. |
@@ -169,8 +187,9 @@ cp .env.example .env.local
 | `NEXT_PUBLIC_CRAB_VAULT_PROGRAM_ID` | only with your own deploy | Overrides the id in source. |
 | `CRAB_VAULT_ENFORCE` | no | `1` pulls from the vault before a live buy. |
 | `CRAB_VAULT_OWNER` | only when enforcing | Owner pubkey the client uses. |
+| `DATABASE_URL_POOLED` | on a pooled host | App traffic. The server uses this when it is set, and `DATABASE_URL` otherwise. |
 
-The Prisma datasource is SQLite. A Postgres URL does not switch engines. That needs a provider change and a new migration. The shipped migrations are `20261212185154_init` and `20261215110000_scalp_partial_cooloff`.
+The Prisma datasource is Postgres. The baseline migration is `20261215190000_postgres_init`. `20261218120000_scalp_watch` adds `AgentState.scalpWatchJson` for the Scalp tab. A file URL does not work with this schema.
 
 ## Run
 
@@ -188,7 +207,7 @@ Open [http://localhost:3000](http://localhost:3000).
 3. Read the session wallet address on the dashboard before sending SOL.
 4. Set size, daily loss, and open-count caps before arming anything.
 5. Run a tick in dry-run and confirm an order row with no signature.
-6. Arm the agent, or use Tick now / Buy / Sell on a selected name.
+6. Arm the agent, use Tick now / Buy / Sell on a selected name, or open Scalp and start a buy watch on one coin.
 
 `npm run db:seed` inserts the public Alpha bucket. `postinstall` runs `prisma generate`.
 
@@ -236,17 +255,17 @@ Read [docs/security.md](docs/security.md) before funding a wallet. The short for
 
 - The server is custodian of the session budget. Phantom is only the login.
 - Set `CRAB_SESSION_SECRET` and `CRAB_WORKER_SECRET` before the process is reachable.
-- Do not commit `.env`, `.env.local`, `prisma/dev.db`, or a CoinGecko key. `.gitignore` already excludes the first three patterns.
-- Audit rows are inserts. They are not a tamper-evident log. A database operator can still edit the file.
+- Do not commit `.env`, `.env.local`, a database dump, or a CoinGecko key. `.gitignore` already excludes `.env*` and `prisma/dev.db`.
+- Audit rows are inserts. They are not a tamper-evident log. A database operator can still edit the rows.
 - CSV export is available to every member of the desk, including viewers.
 - The agent can lose the entire session budget. Caps and the kill switch bound new risk. They do not create profit. Research can be wrong.
 
 ## Limits
 
-- Login nonces live in process memory for five minutes. A restart invalidates a nonce that has not been signed yet. Sessions themselves are rows and survive restarts.
-- SQLite is the local store. It is a poor multi-writer production database.
+- Login nonces are `LoginNonce` rows and expire after five minutes. Sessions are rows and survive restarts.
+- Postgres is the store. A local file URL will not migrate or tick.
 - Desk API keys are issued and revocable, and they are not yet a second authentication scheme.
-- There is no HSM or external KMS adapter. The session secret is ciphertext in SQLite.
+- There is no HSM or external KMS adapter. The session secret is ciphertext in Postgres.
 - One project, one scheduler.
 
 ## Long Tail submission record
@@ -293,8 +312,8 @@ Leave `CRAB_DRY_RUN=1` and `NEXT_PUBLIC_CRAB_LIVE=0` for a first run. A judge ca
 The three surfaces a reviewer opens:
 
 1. Landing, `/`, the public entry.
-2. Hunt desk, `/app`, tape, attribution line, agent equity, and wallet SOL.
-3. Dashboard, `/app/dashboard`, command view after Phantom sign-in.
+2. Hunt desk, `/app`, tape, the Scalp tab, attribution line, agent equity, and wallet SOL.
+3. Dashboard, `/app/dashboard`, command view after Phantom sign-in, including withdrawals and receipts.
 4. Docs, `/docs`, architecture, API, operations, and security.
 
 Capture those four after `npm run dev` with a CoinGecko key in `.env.local`. Do not commit the key, and do not commit a database that holds a funded session wallet.

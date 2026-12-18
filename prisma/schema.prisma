@@ -162,6 +162,8 @@ model AgentState {
   screenerJson    String?
   /// Scalp agent brain (JSON AgentScalpConfig)
   scalpConfigJson String?
+  /// User coin watches: buy price, take-profits, stop, and entry window
+  scalpWatchJson  String?
   updatedAt       DateTime  @updatedAt
 }
 

@@ -41,6 +41,7 @@ import {
   parseScalpConfigJson,
   type AgentScalpConfig,
 } from "@/lib/agent/scalp-config";
+import { parseScalpWatches, type ScalpWatch } from "@/lib/agent/scalp-watch-plan";
 
 type DeskResponse = {
   desk: {
@@ -74,6 +75,7 @@ type AgentPayload = {
     maxConcurrent?: number | null;
     screenerJson?: string | null;
     scalpConfigJson?: string | null;
+    scalpWatchJson?: string | null;
     lastRunAt?: string | null;
     lastTickJson?: string | null;
   } | null;
@@ -897,6 +899,27 @@ export function ResearchDesk() {
     }
   }
 
+  const scalpPlans = useMemo(
+    () => parseScalpWatches(agent?.scalpWatchJson),
+    [agent?.scalpWatchJson],
+  );
+
+  async function saveScalpPlans(plans: ScalpWatch[], arm: boolean) {
+    setBusy(true);
+    try {
+      await api("/api/desk/agent", {
+        method: "PATCH",
+        json: {
+          scalpWatchJson: plans,
+          ...(arm ? { enabled: true, mode: "SCALP" } : {}),
+        },
+      });
+      await refreshDesk();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveScalpConfig(cfg: AgentScalpConfig) {
     setBusy(true);
     try {
@@ -991,6 +1014,8 @@ export function ResearchDesk() {
                 if (fromBrief) setSelected(fromBrief);
                 setConfigTab(null);
               }}
+              scalpPlans={scalpPlans}
+              onSaveScalpPlans={saveScalpPlans}
               deskReady={Boolean(desk)}
             />
             <div className="desk__meta">

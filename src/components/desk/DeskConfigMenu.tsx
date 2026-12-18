@@ -12,13 +12,15 @@ import {
   type AgentScalpConfig,
 } from "@/lib/agent/scalp-config";
 import type { ResearchOpportunity } from "@/lib/research/types";
+import type { ScalpWatch } from "@/lib/agent/scalp-watch-plan";
+import { ScalpWatchPanel } from "./ScalpWatchPanel";
 import {
   buildHuntCapLadder,
   fmtMc,
   type HuntCapPick,
 } from "@/lib/research/hunt-cap-ladder";
 
-export type DeskConfigTab = "filter" | "agent" | "policy" | "hunt" | null;
+export type DeskConfigTab = "filter" | "agent" | "policy" | "hunt" | "scalp" | null;
 
 export type DeskAgentDraft = {
   enabled: boolean;
@@ -79,6 +81,9 @@ type Props = {
   onRunHunt: () => void;
   onToggleHuntLive: () => void;
   onSelectHuntPick: (mint: string) => void;
+
+  scalpPlans?: ScalpWatch[];
+  onSaveScalpPlans?: (plans: ScalpWatch[], arm: boolean) => Promise<void>;
 
   deskReady: boolean;
 };
@@ -154,6 +159,8 @@ export function DeskConfigMenu({
   onRunHunt,
   onToggleHuntLive,
   onSelectHuntPick,
+  scalpPlans = [],
+  onSaveScalpPlans,
   deskReady,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -241,6 +248,18 @@ export function DeskConfigMenu({
                 : badgesReady && huntLadder.path.length
                   ? String(huntLadder.path.length)
                   : null,
+            ],
+            [
+              "scalp",
+              "Scalp",
+              badgesReady &&
+              scalpPlans.some((plan) => plan.status === "watching" || plan.status === "live")
+                ? String(
+                    scalpPlans.filter(
+                      (plan) => plan.status === "watching" || plan.status === "live",
+                    ).length,
+                  )
+                : null,
             ],
           ] as const
         ).map(([id, label, badge]) => (
@@ -1425,6 +1444,19 @@ export function DeskConfigMenu({
                 </>
               )}
             </div>
+          ) : null}
+
+          {tab === "scalp" ? (
+            <ScalpWatchPanel
+              plans={scalpPlans}
+              busy={agentBusy}
+              deskReady={deskReady}
+              onSave={async (next, arm) => {
+                if (!onSaveScalpPlans) return;
+                await onSaveScalpPlans(next, arm);
+                await flash(arm ? "Scalp watch armed" : "Scalp watch updated");
+              }}
+            />
           ) : null}
 
           {savedFlash ? <p className="desk-cfg__flash">{savedFlash}</p> : null}
